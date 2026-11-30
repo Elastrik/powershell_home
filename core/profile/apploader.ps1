@@ -65,7 +65,7 @@ if (Test-Path $config) {
 
 
 
-    $var = Join-Path $config "variable.ps1"
+    $var = Join-Path $config "variables.ps1"
     if (Test-Path $var) {
         . $var
         # write-host "loaded $var" -ForegroundColor Cyan
