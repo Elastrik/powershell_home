@@ -411,7 +411,7 @@ class CargoMenu {
         $menu.options += $options
 
         $options = @{
-            key     = "M"
+            key     = "L"
             label   = "Manifeste de chargement"
             command = @("exit", "[CargoRenderer]::RenderManifest()", "[CargoRenderer]::RenderMainMenu()")
             color   = "White"
@@ -527,7 +527,7 @@ class CargoMenu {
         $menu.options += $options
 
         $options = @{
-            key     = "M"
+            key     = "L"
             label   = "Manifeste de chargement"
             command = @("exit", "[CargoRenderer]::RenderManifest()", "[CargoRenderer]::RenderMainMenu()")
             color   = "White"
