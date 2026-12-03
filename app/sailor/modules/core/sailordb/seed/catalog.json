@@ -148,6 +148,52 @@
       "label": "Boussole de port",
       "format": "Saut direct vers un port",
       "kind": "flag"
+    },
+    "ShortcutLuck": {
+      "app": "shortcut",
+      "label": "Longue-vue",
+      "format": "+{0} % de chance de trésor",
+      "kind": "modifier",
+      "max": 20
+    },
+    "ShortcutGoldBonus": {
+      "app": "shortcut",
+      "label": "Bourse de marin",
+      "format": "+{0} % de gain à l'ouverture",
+      "kind": "modifier",
+      "max": 100
+    },
+    "ShortcutDailyCap": {
+      "app": "shortcut",
+      "label": "Coffre-fort de cale",
+      "format": "+{0} ¥ de plafond journalier",
+      "kind": "modifier",
+      "max": 300
+    },
+    "CanShortcutMany": {
+      "app": "shortcut",
+      "label": "Carnet de bord étendu",
+      "format": "Plus de 10 raccourcis",
+      "kind": "flag"
+    },
+    "CanShortcutLabel": {
+      "app": "shortcut",
+      "label": "Étiquettes",
+      "format": "Permet de renommer un raccourci",
+      "kind": "flag"
+    },
+    "CanShortcutRareChest": {
+      "app": "shortcut",
+      "label": "Boussole dorée",
+      "format": "Débloque les coffres rares",
+      "kind": "flag",
+      "requires": "ShortcutLuck"
+    },
+    "CanShortcutTerminal": {
+      "app": "shortcut",
+      "label": "Pied-de-biche",
+      "format": "Ouvrir un raccourci dans le terminal",
+      "kind": "flag"
     }
   },
   "ItemsAvailable": [
@@ -381,7 +427,76 @@
       "Metadata": {
         "CanSailToDock": true
       }
+    },
+    {
+      "name": "Longue-vue",
+      "description": "Augmente la chance de trouver un trésor",
+      "price": 100,
+      "quantity": 6,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutLuck": 3
+      }
+    },
+    {
+      "name": "Bourse de marin",
+      "description": "Augmente le gain à chaque ouverture de raccourci",
+      "price": 80,
+      "quantity": 4,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutGoldBonus": 25
+      }
+    },
+    {
+      "name": "Coffre-fort de cale",
+      "description": "Augmente le plafond de gain journalier",
+      "price": 150,
+      "quantity": 5,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutDailyCap": 50
+      }
+    },
+    {
+      "name": "Carnet de bord étendu",
+      "description": "Permet d'avoir plus de 10 raccourcis",
+      "price": 300,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutMany": true
+      }
+    },
+    {
+      "name": "Étiquettes",
+      "description": "Permet de renommer un raccourci",
+      "price": 200,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutLabel": true
+      }
+    },
+    {
+      "name": "Boussole dorée",
+      "description": "Débloque les coffres rares (nécessite la Longue-vue)",
+      "price": 800,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutRareChest": true
+      }
+    },
+    {
+      "name": "Pied-de-biche",
+      "description": "Permet d'ouvrir un raccourci dans le terminal",
+      "price": 500,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutTerminal": true
+      }
     }
-  ],
-  "ItemsSold": []
+  ]
 }

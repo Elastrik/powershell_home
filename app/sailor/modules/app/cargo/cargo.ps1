@@ -117,8 +117,8 @@ Class Cargo {
         }
         else {
 
-            if (Test-Path $param) {
-                if ($this.cargoShip.Load($param)) {
+            if (Test-Path -LiteralPath $param) {
+                if (-not $this.cargoShip.Load($param)) {
                     Write-host "[Cargo] Load() - Parcel not Loaded" -ForegroundColor Red
                 }
             }
@@ -181,7 +181,7 @@ Class Cargo {
         }
         else {
 
-            if (Test-Path $param) {
+            if (Test-Path -LiteralPath $param) {
                 $this.cargoShip.Sail($param)
             }
             else {
@@ -232,37 +232,37 @@ Class Parcel {
     [int]       $route = 0
     [System.Collections.Generic.List[string]] $feedback = [System.Collections.Generic.List[string]]::New()
 
+    [bool]      $delivered = $false
+
     Parcel([String] $filename) {
-        # debug
-        # write-host "[Parcel] cstor - Making Parcel from $($fileName)"
-        
-        $file = Get-ChildItem -File | Where-Object { $_.Name -eq $filename } 
-        if ($null -eq $file) {
-            Write-Host "[Parcel] -> Parcel(<filename>) File $($filename) not found" -ForegroundColor "Red"
+        $file = Get-Item -LiteralPath $filename -ErrorAction SilentlyContinue
+        if ($null -eq $file -or $file.PSIsContainer) {
+            throw "[Parcel] File $($filename) not found"
         }
-        else {
-            # debug
-            # write-host "[Parcel] cstor -File exist"
-        
+        $this.Init([System.IO.FileInfo] $file)
+    }
 
-            $this.startLocation = $file.FullName
-            $this.filename = $file.Name
-            $this.length = $file.Length
-            
-            $this.price = [math]::Ceiling($this.Length / 1MB / 10) 
-            if ($this.price -eq 0) { $this.price = 1 } 
+    Parcel([System.IO.FileInfo] $file) {
+        $this.Init($file)
+    }
 
-            $this.route = 0
-        }
-        
-    } 
+    hidden [void] Init([System.IO.FileInfo] $file) {
+        $this.startLocation = $file.FullName
+        $this.filename = $file.Name
+        $this.length = $file.Length
+
+        $this.price = [math]::Ceiling($this.Length / 1MB / 10)
+        if ($this.price -eq 0) { $this.price = 1 }
+
+        $this.route = 0
+    }
 
     [bool] StillThere() {
 
         # debug
         # write-host "[Parcel] Stillthere() - $($this.startLocation)"
         
-        $stillthere = Test-Path $this.startLocation
+        $stillthere = Test-Path -LiteralPath $this.startLocation
         
         # debug
         # write-host "[Parcel] Stillthere() ?  $($stillthere)"
@@ -308,16 +308,35 @@ Class Parcel {
         $devise = [Wallet]::GetInstance().devise
         $bag = [Bag]::GetInstance()
         $this.feedback = [System.Collections.Generic.List[string]]::New()
+        $this.delivered = $false
 
         if (-not $this.stillThere()) {
+            # colis perdu : retire de la cale dans tous les cas
+            $this.delivered = $true
             if ($bag.HasFlag('CargoInsurance')) {
                 $totalGain = $this.price
                 $this.feedback.Add("Assurance fret : colis perdu remboursé (+$($totalGain)$($devise))")
             }
         }
         else {
+            $here = (Get-Location).Path.TrimEnd('\', '/')
+            $sourceDir = ([System.IO.Path]::GetDirectoryName($this.startLocation)).TrimEnd('\', '/')
+            if ([string]::Equals($here, $sourceDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $this.feedback.Add("Livraison refusée : le dossier de destination est le dossier source")
+                return 0
+            }
+
             $atDock = [DockMap]::isDock((Get-Location).Path)
             $totalGain = [int][Math]::Round($this.Compute($mode, $atDock))
+
+            $ok = $false
+            switch ($mode) {
+                'zip' { $ok = $this.Zip() }
+                'copy' { $ok = $this.Copy() }
+                default { $ok = $this.Move() }
+            }
+            if (-not $ok) { return 0 }
+            $this.delivered = $true
 
             $routePct = $bag.GetModifier('RouteBonus')
             if ($routePct -gt 0) {
@@ -332,12 +351,6 @@ Class Parcel {
                     $dockGain = $totalGain - [int][Math]::Round($this.Compute($mode, $false))
                     $this.feedback.Add("Contrat portuaire : +$($dockPct) % (+$($dockGain)$($devise))")
                 }
-            }
-
-            switch ($mode) {
-                'zip' { $this.Zip() }
-                'copy' { $this.Copy() }
-                default { $this.Move() }
             }
 
             $wallet = [Wallet]::GetInstance()
@@ -359,22 +372,48 @@ Class Parcel {
         return $totalGain
     }
 
-    [void] Move() {
-        # debug
-        # write-host "[Parcel] Move() - from : $($this.startLocation) -to : $((Get-Location).Path) "
-            
-            
-        Move-Item -Path $this.startLocation -Destination (Get-Location).Path
+    [bool] Move() {
+        try {
+            Move-Item -LiteralPath $this.startLocation -Destination (Get-Location).Path -ErrorAction Stop
+            return $true
+        }
+        catch {
+            $this.feedback.Add("Echec du déplacement : $($_.Exception.Message)")
+            return $false
+        }
     }
 
-    [void] Zip() {
+    [bool] Zip() {
         $dest = Join-Path (Get-Location).Path "$($this.filename).zip"
-        Compress-Archive -Path $this.startLocation -DestinationPath $dest -Force
-        Remove-Item -Path $this.startLocation -Force
+        if (Test-Path -LiteralPath $dest) {
+            $this.feedback.Add("Echec : l'archive existe déjà ($($dest))")
+            return $false
+        }
+        try {
+            Compress-Archive -LiteralPath $this.startLocation -DestinationPath $dest -ErrorAction Stop
+        }
+        catch {
+            $this.feedback.Add("Echec de la compression : $($_.Exception.Message)")
+            return $false
+        }
+        try {
+            Remove-Item -LiteralPath $this.startLocation -Force -ErrorAction Stop
+        }
+        catch {
+            $this.feedback.Add("Archive créée mais source non supprimée : $($_.Exception.Message)")
+        }
+        return $true
     }
 
-    [void] Copy() {
-        Copy-Item -Path $this.startLocation -Destination (Get-Location).Path
+    [bool] Copy() {
+        try {
+            Copy-Item -LiteralPath $this.startLocation -Destination (Get-Location).Path -ErrorAction Stop
+            return $true
+        }
+        catch {
+            $this.feedback.Add("Echec de la copie : $($_.Exception.Message)")
+            return $false
+        }
     }
 
 }
@@ -401,9 +440,7 @@ Class CargoShip {
         $count = 0
         foreach ($file in @(Get-ChildItem -File | Where-Object { $_.Name -like $pattern })) {
             if ($this.payload.count -ge $this.GetCapacity()) { break }
-            if (-not $this.isLoaded($file.Name)) {
-                if ($this.Load($file.Name)) { $count++ }
-            }
+            if ($this.Load([System.IO.FileInfo] $file)) { $count++ }
         }
         return $count
     }
@@ -418,10 +455,15 @@ Class CargoShip {
     }
 
     [void] SailToDock([string] $dest) {
-        if (Test-Path $dest) {
-            $segments = [CargoShip]::PathDistance((Get-Location).Path, (Resolve-Path $dest).Path)
+        if (Test-Path -LiteralPath $dest) {
+            $full = (Resolve-Path -LiteralPath $dest).Path
+            if (-not [DockMap]::isDock($full)) {
+                Write-host "[Cargoship] SailToDock() - not a dock : $dest"
+                return
+            }
+            $segments = [CargoShip]::PathDistance((Get-Location).Path, $full)
             foreach ($p in $this.payload) { $p.route += $segments }
-            Set-Location $dest
+            Set-Location -LiteralPath $dest
         }
         else {
             Write-host "[Cargoship] SailToDock() - location not found : $dest"
@@ -429,20 +471,29 @@ Class CargoShip {
     }
 
     [bool] Load([String] $filename) {
-        $loaded = $false
-
-        if (-not $this.payload.contains($filename)) {
-            
-            if ($this.payload.count -lt $this.GetCapacity()) {
-                $loaded = $true
-                $this.payload.add([Parcel]::New($filename)) 
-            }
-            else {
-                Write-Host "[Cargoship] cannot load - max capacity reached : $($this.GetCapacity())" -ForegroundColor Red
-            }
-
+        $file = Get-Item -LiteralPath $filename -ErrorAction SilentlyContinue
+        if ($null -eq $file -or $file.PSIsContainer) {
+            Write-Host "[Cargoship] Load() - file not found : $($filename)" -ForegroundColor Red
+            return $false
         }
-        return $loaded
+        return $this.Load([System.IO.FileInfo] $file)
+    }
+
+    [bool] Load([System.IO.FileInfo] $file) {
+        if ($this.isLoaded($file.FullName)) { return $false }
+
+        if ($this.payload.count -ge $this.GetCapacity()) {
+            Write-Host "[Cargoship] cannot load - max capacity reached : $($this.GetCapacity())" -ForegroundColor Red
+            return $false
+        }
+        try {
+            $this.payload.add([Parcel]::New($file))
+        }
+        catch {
+            Write-Host "[Cargoship] Load() - $($_.Exception.Message)" -ForegroundColor Red
+            return $false
+        }
+        return $true
     }
 
 
@@ -460,41 +511,42 @@ Class CargoShip {
         # write-host "[Cargoship] Deliver()"
         
         #  @() permet de passer une copie de l'obet car on ne peut pas moifier la liste quand on la lit avec forEach
-        @($this.payload) | ForEach-Object {
-            # debug
-            # write-host "[Cargoship] Deliver() - Parcel filename : $($parcel.filename) delivering" 
-        
-            $gain += $_.Deliver($mode)
-            foreach ($line in $_.feedback) { $this.feedback.Add("[$($_.filename)] $($line)") }
+        foreach ($parcel in @($this.payload)) {
+            $parcelGain = $parcel.Deliver($mode)
+            foreach ($line in $parcel.feedback) { $this.feedback.Add("[$($parcel.filename)] $($line)") }
 
-
-            #  on retire le parce le la liste
-            $this.payload.Remove($_)
-        } 
+            #  on retire et credite uniquement les colis livres
+            if ($parcel.delivered) {
+                $gain += $parcelGain
+                [void] $this.payload.Remove($parcel)
+            }
+        }
 
         return $gain
     }
 
-    [CargoShip] Sail([String] $location) {
-        if (Test-Path $location) {
-            $this.payload | ForEach-Object {
-                $_.route++
+    [void] Sail([String] $location) {
+        if (Test-Path -LiteralPath $location) {
+            $segments = [CargoShip]::PathDistance((Get-Location).Path, (Resolve-Path -LiteralPath $location).Path)
+            if ($segments -gt 0) {
+                foreach ($p in $this.payload) { $p.route += $segments }
             }
-            Set-Location $location
-
+            Set-Location -LiteralPath $location
         }
         else {
             Write-host "[Cargoship] Sail() - location not found : $location"
         }
-
-        return $this
     }
 
-    
+
     [bool] isLoaded([String] $filename) {
-        $res = $false
-        $res = $this.payload.Exists({ param($p) $p.filename -eq $filename })
-        return $res
+        if ([System.IO.Path]::IsPathRooted($filename)) { $full = $filename }
+        else { $full = Join-Path (Get-Location).Path $filename }
+        $full = [System.IO.Path]::GetFullPath($full)
+        foreach ($p in $this.payload) {
+            if ([string]::Equals($p.startLocation, $full, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        return $false
     }
 
 }
@@ -519,7 +571,6 @@ class CargoMenu {
             color    = "DarkGray"
             options  = @()
         }
-        $optionIndex = 1
         $options = @{
             key     = 'N'
             label   = "Naviguer"
@@ -628,7 +679,7 @@ class CargoMenu {
             $options = @{
                 key     = ($optionKey++).toString()
                 label   = $label
-                command = @("cargo sail '$location'", "exit", "[CargoRenderer]::RenderSailingMenu()")
+                command = @("cargo sail '$($location.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderSailingMenu()")
                 color   = $color
             }
 
@@ -716,7 +767,7 @@ class CargoMenu {
                 $options = @{
                     key     = ($optionKey++).toString()
                     label   = $dock
-                    command = @("cargo sailtodock '$dock'", "exit", "[CargoRenderer]::RenderSailingMenu()")
+                    command = @("cargo sailtodock '$($dock.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderSailingMenu()")
                     color   = "Green"
                 }
                 $menu.options += $options
@@ -755,7 +806,7 @@ class CargoMenu {
             # Cas classique
             $label = $_.Name
             $color = "DarkYellow"
-            $command = @("cargo load '$label'", "exit", "[CargoRenderer]::RenderLoadingMenu()")
+            $command = @("cargo load '$($label.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderLoadingMenu()")
 
             # Cas plus de place 
             if ($loadcount -ge $capacity) {
@@ -920,7 +971,7 @@ Class CargoRenderer {
             Write-Host "[$($_.filename)](" -ForegroundColor DarkYellow  -NoNewLine
             Write-Host "$(([String] $_.price).PadLeft(5,' '))$($devise)" -ForegroundColor Yellow -NoNewLine
             Write-Host ") / Routes " -ForegroundColor DarkMagenta -NoNewLine
-            Write-Host "$(([String] $_.route).PadLeft(5,' '))$($devise)" -ForegroundColor Yellow -NoNewLine
+            Write-Host "$(([String] $_.route).PadLeft(5,' '))" -ForegroundColor Yellow -NoNewLine
             Write-Host " -> " -ForegroundColor DarkMagenta -NoNewline
             Write-Host "$(([String]$_.getTransportPrice() + $devise).PadLeft(5,' '))" -ForegroundColor White 
             
@@ -941,7 +992,7 @@ Class CargoRenderer {
         }
         Write-Host "~~ [FIN DU MANIFESTE] ~~ " -ForegroundColor Magenta
         Write-Host "> Total : " -ForegroundColor DarkRed -NoNewline
-        Write-Host "$(([String]$totalPrice + $devise).PadLeft(5,0))" -ForegroundColor White 
+        Write-Host "$(([String]$totalPrice + $devise).PadLeft(5,' '))" -ForegroundColor White 
         Read-Host " "
          
 

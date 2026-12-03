@@ -6,22 +6,22 @@ Système de gestion d'inventaire pour le profil PowerShell. Le joueur peut stock
 
 ```powershell
 Bag       # Affiche le contenu du sac
-bd        # Alias court pour Bag
+# (alias bd désactivé : commenté dans bag.ps1)
 
 # Ajouter des items (en PowerShell direct)
-$item = [Item]::new("Médaille d'or", "Premier prix d'une compétition", 50, @{})
-$global:bag.AddItem($item)
+$item = [Item]::new("Médaille d'or", "Premier prix d'une compétition", "dock", 50, @{})   # (name, description, category, price[, quantity], metadata)
+[Bag]::GetInstance().AddItem($item)
 
 # Retirer des items
-$global:bag.RemoveItem("Poisson séché", 1)
+[Bag]::GetInstance().RemoveItem("Poisson séché", 1)
 
 # Consulter un item
-$item = $global:bag.GetItem("Renfort de filet")
+$item = [Bag]::GetInstance().GetItem("Renfort de filet")
 $item | Format-List
 
 # Voir la capacité
-$global:bag.GetItemCount()   # Total d'items
-$global:bag.IsFull()         # true/false selon capacité
+[Bag]::GetInstance().GetItemCount()   # Total d'items
+[Bag]::GetInstance().IsFull()         # true/false selon capacité
 ```
 
 ## Architecture
@@ -32,6 +32,7 @@ Classe générique représentant tout item collectible.
 **Propriétés:**
 - `name` (string) - Nom de l'item
 - `description` (string) - Description courte
+- `category` (string) - Catégorie / rayon marchand (dock, bigfish, cargo, shortcut…)
 - `price` (int) - Valeur monétaire
 - `quantity` (int) - Quantité en stock
 - `metadata` (Hashtable) - Données custom (type, rareté, etc)
@@ -40,23 +41,21 @@ Classe générique représentant tout item collectible.
 - `IsAvailable()` - Retourne true si quantity > 0
 
 ### Classe Bag
-Gère l'inventaire du joueur (ajout, suppression, sauvegarde).
+Gère l'inventaire du joueur (ajout, suppression ; persisté en base SQLite).
 
 **Propriétés:**
 - `items` (Item[]) - Liste des items
 - `maxCapacity` (int) - Limite de capacité (0 = illimité)
-- `SavePath` (string) - Chemin du fichier JSON
 - `stats` (Hashtable) - Statistiques (totalAcquired, lastModified)
 
 **Méthodes:**
-- `AddItem(Item)` - Ajoute un item (groupe les doublons)
-- `RemoveItem(string $name, int $qty)` - Retire des items
+- `AddItem(Item)` - Ajoute un item (groupe les doublons) ; écrit directement en base, en transaction
+- `RemoveItem(string $name, int $qty)` - Retire des items ; écrit directement en base, en transaction
 - `GetItem(string $name)` - Retourne un item par nom
 - `ListItems()` - Retourne tous les items
 - `GetItemCount()` - Total d'items en inventaire
 - `IsFull()` - Vérifie si sac plein
-- `Save()` - Persiste en JSON
-- `Load()` - Charge depuis JSON
+- `Load()` - Recharge le cache depuis les tables `bag_item` / `bag_state`
 
 ### Classe BagRenderer
 Affiche le sac avec un rendu ASCII coloré.
@@ -67,29 +66,14 @@ Affiche le sac avec un rendu ASCII coloré.
 - `RenderItem(Item)` - Affiche un item individuel
 - `RenderFooter(int, int)` - Stats et capacité
 
-## Format JSON
+## Persistance
 
-```json
-{
-  "items": [
-    {
-      "name": "Item Name",
-      "description": "Item description",
-      "price": 100,
-      "quantity": 5,
-      "metadata": {
-        "type": "upgrade",
-        "rarity": "common"
-      }
-    }
-  ],
-  "maxCapacity": 0,
-  "stats": {
-    "totalAcquired": 5,
-    "lastModified": "2024-05-20T09:00:00Z"
-  }
-}
-```
+Base `home/profile/<Profil>/persistent/database/sailor.sqlite` :
+- `bag_item(item_name PK -> item.name, quantity > 0, acquired_at)`
+- `bag_state(id=1, max_capacity, total_acquired, last_modified)`
+
+La définition de l'item (description, prix, catégorie, metadata) vient de la jointure sur `item`.
+L'ancien `bag.json` est importé au premier lancement puis renommé `.migrated`.
 
 ## Intégration avec Merchant
 
@@ -110,8 +94,9 @@ Quand un item est acheté au Merchant:
 
 ---
 
-**Alias:** `bd` → `Bag`
+**Alias:** `bd` → `Bag` (désactivé, commenté dans bag.ps1)
 
 **Fichiers:**
-- `app/bag/bag.ps1` - Implémentation
-- `home/persistent/bag.json` - État persistant
+- `app/sailor/modules/core/bag/bag.ps1` - Implémentation
+- `persistent/database/sailor.sqlite` (tables `bag_item`, `bag_state`) - État persistant
+- `app/sailor/modules/core/sailordb/` - Schéma et migrations
