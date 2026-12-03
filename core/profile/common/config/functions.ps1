@@ -7,11 +7,6 @@ Set-Alias yt youtube
 # Ouvre la bibliothèque
 function steam { Start-Process "steam://open/games" }
 function musique { browser "https://music.youtube.com/" }
-function keep { browser "https://keep.google.com/u/1/" }
-function gmail { browser "https://mail.google.com/mail/u/1/" }
-function sheet { browser "https://docs.google.com/spreadsheets/u/1/" }
-
-function tickets { browser "https://sedgroupe.zendesk.com/agent/filters/29563385036817" }
 
 function teams {
     Start-Process "ms-teams:"

@@ -42,6 +42,7 @@ Set-Content (Join-Path $profilePath "core.txt") @"
 # Modules core a charger
 # Une ligne par module (chemin relatif depuis core/)
 menu
+database
 welcome
 "@
 
