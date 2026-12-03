@@ -1,4 +1,4 @@
-
+﻿
 
 class ItemEffects {
     static [Hashtable] $cache = $null
@@ -7,12 +7,21 @@ class ItemEffects {
         if ($null -eq [ItemEffects]::cache) {
             $effects = @{}
             try {
-                $path = Join-Path $global:sailor_merchant_path "merchant.json"
-                if (Test-Path $path) {
-                    $data = Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-                    if ($data -and $data.ContainsKey("Effects") -and $data["Effects"]) {
-                        $effects = [Hashtable] $data["Effects"]
+                $rows = [SailorDb]::GetInstance().Query('SELECT key, app, label, format, kind, base, max, requires FROM item_effect')
+                foreach ($r in $rows) {
+                    $h = @{
+                        app    = [string]$r.app
+                        label  = [string]$r.label
+                        format = [string]$r.format
+                        kind   = [string]$r.kind
                     }
+                    $v = $r.base
+                    if ($null -ne $v -and $v -isnot [DBNull]) { $h["base"] = [int]$v }
+                    $v = $r.max
+                    if ($null -ne $v -and $v -isnot [DBNull]) { $h["max"] = [int]$v }
+                    $v = $r.requires
+                    if ($null -ne $v -and $v -isnot [DBNull]) { $h["requires"] = [string]$v }
+                    $effects[[string]$r.key] = $h
                 }
             }
             catch {
@@ -204,62 +213,45 @@ class EquipmentRenderer {
 class Bag {
     [System.Collections.Generic.List[Item]] $items
     [int] $maxCapacity
-    [string] $SavePath
     [Hashtable] $stats
 
     static [Bag] GetInstance() {
-        # write-Host "[Bag] getting instance" -ForegroundColor Red
         if ($null -eq $global:sailor_bag) {
-            $bag_prf_path = Join-Path $global:persistent_data "bag.json"
-  
-            # write-Host "[Bag] First init" -ForegroundColor Red
-            $global:sailor_bag = [Bag]::New($bag_prf_path)
+            $global:sailor_bag = [Bag]::new()
         }
         return $global:sailor_bag
     }
 
-    Bag([string] $savePath) {
-        $this.SavePath = $savePath
-        $this.items = @()
+    Bag() {
+        $this.items = [System.Collections.Generic.List[Item]]::new()
         $this.maxCapacity = 0  # 0 = illimité
         $this.stats = @{
             totalAcquired = 0
-            lastModified  = (Get-Date -AsUTC).ToString("o")
+            lastModified  = [SailorDb]::Now()
         }
-
-        if (Test-Path $savePath) {
-            $this.Load()
-        }
+        $this.Load()
     }
 
     [void] Load() {
-        if (-not (Test-Path $this.SavePath)) {
-            return
-        }
-
         try {
-            $data = Get-Content $this.SavePath | ConvertFrom-Json
-            
-            $this.items = @()
-            if ($data.items) {
-                $data.items | ForEach-Object {
-                    $md = [Hashtable]::new()
-                    if ($_.metadata) {
-                        $_.metadata.PSObject.Properties | ForEach-Object {
-                            $md[$_.Name] = $_.Value
-                        }
-                    }
-                    $qty = if ($_.quantity) { $_.quantity } else { 1 }
-                    $item = [Item]::new($_.name, $_.description, $_.category, $_.price, $qty, $md)
-                    $this.items += $item
-                }
+            $db = [SailorDb]::GetInstance()
+            $list = [System.Collections.Generic.List[Item]]::new()
+            $rows = $db.Query("SELECT b.quantity AS qty, i.name, i.description, i.category, i.price, i.metadata FROM bag_item b JOIN item i ON i.name = b.item_name ORDER BY b.rowid")
+            foreach ($r in $rows) {
+                $desc = if ($null -eq $r.description -or $r.description -is [DBNull]) { '' } else { [string]$r.description }
+                $cat = if ($null -eq $r.category -or $r.category -is [DBNull]) { '' } else { [string]$r.category }
+                $md = [hashtable]([SailorDb]::FromJson([string]$r.metadata))
+                $list.Add([Item]::new([string]$r.name, $desc, $cat, [int]$r.price, [int]$r.qty, $md))
             }
+            $this.items = $list
 
-            $this.maxCapacity = if ($data.maxCapacity) { $data.maxCapacity } else { 0 }
-            
-            if ($data.stats) {
-                if ($data.stats.totalAcquired) { $this.stats.totalAcquired = $data.stats.totalAcquired }
-                if ($data.stats.lastModified) { $this.stats.lastModified = $data.stats.lastModified }
+            $st = @($db.Query("SELECT max_capacity, total_acquired, last_modified FROM bag_state WHERE id=1"))
+            if ($st.Count -gt 0) {
+                $this.maxCapacity = [int]$st[0].max_capacity
+                $this.stats.totalAcquired = [int]$st[0].total_acquired
+                if ($null -ne $st[0].last_modified -and $st[0].last_modified -isnot [DBNull]) {
+                    $this.stats.lastModified = [string]$st[0].last_modified
+                }
             }
         }
         catch {
@@ -267,54 +259,77 @@ class Bag {
         }
     }
 
-    [void] Save() {
-        try {
-            @{
-                items       = $this.items
-                maxCapacity = $this.maxCapacity
-                stats       = $this.stats
-            } | ConvertTo-Json -Depth 10 | Set-Content $this.SavePath
-            $this.stats.lastModified = (Get-Date -AsUTC).ToString("o")
-        }
-        catch {
-            Write-Host "⚠ Erreur lors de la sauvegarde du sac: $_" -ForegroundColor Red
-        }
-    }
-
     [void] AddItem([Item] $item) {
         $existingItem = $this.items | Where-Object { $_.name -eq $item.name }
-        
+        $isNew = -not $existingItem
+        $nm = if ($existingItem) { [string]$existingItem.name } else { [string]$item.name }
+        $db = [SailorDb]::GetInstance()
+        $now = [SailorDb]::Now()
+
+        $body = {
+            if ([int]$db.Scalar('SELECT COUNT(*) FROM item WHERE name=@n', @{ n = $nm }) -eq 0) {
+                [SailorDb]::SeedItems($db, @($item), 9999) | Out-Null
+            }
+            $db.Query("INSERT OR IGNORE INTO bag_state (id,max_capacity,total_acquired,last_modified) VALUES (1,0,0,@now)", @{ now = $now }) | Out-Null
+            $db.Query("INSERT INTO bag_item (item_name,quantity,acquired_at) VALUES (@n,1,@now) ON CONFLICT(item_name) DO UPDATE SET quantity=quantity+1", @{ n = $nm; now = $now }) | Out-Null
+            if ($isNew) {
+                $db.Query("UPDATE bag_state SET last_modified=@now, total_acquired=total_acquired+1", @{ now = $now }) | Out-Null
+            }
+            else {
+                $db.Query("UPDATE bag_state SET last_modified=@now", @{ now = $now }) | Out-Null
+            }
+        }.GetNewClosure()
+        $db.InTx($body)
+
         if ($existingItem) {
             $existingItem.quantity += 1
         }
         else {
-            $newItem = [Item]::New($item.name, $item.description, $item.category,$item.price, 1, $item.Metadata)
-
-            $this.items.add($newItem)
+            $newItem = [Item]::New($item.name, $item.description, $item.category, $item.price, 1, $item.Metadata)
+            $this.items.Add($newItem)
             $this.stats.totalAcquired++
         }
-        
-        $this.Save()
+        $this.stats.lastModified = $now
     }
 
     [void] RemoveItem([string] $itemName, [int] $quantity = 1) {
         $item = $this.items | Where-Object { $_.name -eq $itemName }
-        
+
         if ($null -eq $item) {
             Write-Host "✗ Item '$itemName' non trouvé" -ForegroundColor Red
             return
         }
 
-        if ($item.quantity -le $quantity) {
-            $this.items = $this.items | Where-Object { $_.name -ne $itemName }
+        $nm = [string]$item.name
+        $removeAll = ($item.quantity -le $quantity)
+        $q = $quantity
+        $db = [SailorDb]::GetInstance()
+        $now = [SailorDb]::Now()
+
+        $body = {
+            if ($removeAll) {
+                $db.Query("DELETE FROM bag_item WHERE item_name=@n", @{ n = $nm }) | Out-Null
+            }
+            else {
+                $db.Query("UPDATE bag_item SET quantity=quantity-@q WHERE item_name=@n", @{ n = $nm; q = $q }) | Out-Null
+            }
+            $db.Query("UPDATE bag_state SET last_modified=@now", @{ now = $now }) | Out-Null
+        }.GetNewClosure()
+        $db.InTx($body)
+
+        if ($removeAll) {
+            $kept = [System.Collections.Generic.List[Item]]::new()
+            foreach ($i in $this.items) {
+                if ($i.name -ne $itemName) { $kept.Add($i) }
+            }
+            $this.items = $kept
             Write-Host "✓ $($itemName) retiré de l'inventaire" -ForegroundColor Green
         }
         else {
             $item.quantity -= $quantity
             Write-Host "✓ $($itemName) x$quantity retiré (reste: x$($item.quantity))" -ForegroundColor Green
         }
-        
-        $this.Save()
+        $this.stats.lastModified = $now
     }
 
     [Item] GetItem([string] $itemName) {

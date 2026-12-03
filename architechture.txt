@@ -41,7 +41,8 @@ app/
 ├── sailor/            # app.ps1, config/, modules/
 │   └── modules/
 │       ├── core/      # bag, dockMap, merchant, wallet — coeur interne de sailor
-│       └── app/       # bigfish, cargo — sous-applications de sailor
+│       │              # sailordb : base SQLite unique (migrations/, seed/) → persistent/database/sailor.sqlite
+│       └── app/       # bigfish, cargo, shortcut — sous-applications de sailor
 └── llm/               # app.ps1, config/, modules/core/LlmCore.ps1
 ```
 

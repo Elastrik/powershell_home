@@ -166,17 +166,19 @@ class FishNet {
     # Glaciere : persistance du filet
     [void] Persist() {
         if (-not [Bag]::GetInstance().HasFlag('CanKeepNet')) { return }
-        $path = Join-Path $global:persistent_data 'net.json'
-        $entries = @($this.net | ForEach-Object { @{ path = $_.file.FullName; tag = $_.tag } })
-        ConvertTo-Json -InputObject $entries -Depth 3 | Set-Content -LiteralPath $path -Encoding UTF8
+        $rows = [System.Collections.Generic.List[hashtable]]::new(); $i = 0
+        foreach ($f in $this.net) { $rows.Add(@{ path = $f.file.FullName; tag = [string]$f.tag; pos = $i }); $i++ }
+        $db = [SailorDb]::GetInstance()
+        $body = {
+            $db.Query('DELETE FROM bigfish_net') | Out-Null
+            foreach ($r in $rows) { $db.Query('INSERT OR IGNORE INTO bigfish_net (path,tag,position) VALUES (@p,@t,@pos)', @{ p = $r.path; t = $r.tag; pos = $r.pos }) | Out-Null }
+        }.GetNewClosure()
+        $db.InTx($body)
     }
     [void] Restore() {
         if (-not [Bag]::GetInstance().HasFlag('CanKeepNet')) { return }
-        $path = Join-Path $global:persistent_data 'net.json'
-        if (-not (Test-Path -LiteralPath $path)) { return }
-        $raw = Get-Content -LiteralPath $path -Raw
-        if ([string]::IsNullOrWhiteSpace($raw)) { return }
-        foreach ($entry in @($raw | ConvertFrom-Json)) {
+        $rows = @([SailorDb]::GetInstance().Query('SELECT path, tag FROM bigfish_net ORDER BY position'))
+        foreach ($entry in $rows) {
             if ($entry.path -and (Test-Path -LiteralPath $entry.path -PathType Leaf) -and -not $this.Contains([string]$entry.path)) {
                 $fish = [FishFile]::new((Get-Item -LiteralPath $entry.path))
                 $fish.tag = [string]$entry.tag
@@ -871,7 +873,7 @@ class BigFishMenu {
 class FishWallet {
     [Wallet] $Wallet
 
-    FishWallet([string] $savePath) {
+    FishWallet() {
         $this.Wallet = [Wallet]::GetInstance()
     }
 
@@ -912,8 +914,7 @@ class BigFish {
     BigFish() {
         $this.Fisher = [Fisher]::new()
         $this.Renderer = [FishRenderer]::new()
-        $wallet_path = Join-path $global:persistent_data 'wallet.json'
-        $this.wallet = [FishWallet]::new($wallet_path)
+        $this.wallet = [FishWallet]::new()
         $this.Fisher.net.Restore()
 
     }

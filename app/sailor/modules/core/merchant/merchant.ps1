@@ -20,71 +20,45 @@ class MerchantItemRenderer {
 class Merchant {
     [System.Collections.Generic.List[Item]] $itemsAvailable;
     [System.Collections.Generic.List[Item]] $itemsSold;
-    [string] $SavePath
 
     static [Merchant] GetInstance() {
         if ($null -eq $global:sailor_merchant) {
-            $merch_prf_path = Join-Path $global:persistent_data "merchant.json"
-            $global:sailor_merchant = [Merchant]::New($merch_prf_path)
+            $global:sailor_merchant = [Merchant]::new()
         }
-        return $global:Sailor_merchant
+        return $global:sailor_merchant
     }
 
-    Merchant([string] $savePath) {
-        $this.SavePath = $savePath
-        $this.itemsAvailable = @()
-        $this.itemsSold = @()
+    Merchant() {
+        $this.itemsAvailable = [System.Collections.Generic.List[Item]]::new()
+        $this.itemsSold = [System.Collections.Generic.List[Item]]::new()
+        $this.Load()
+    }
 
-        if (Test-Path $savePath) {
-            $data = Get-Content $savePath | ConvertFrom-Json
-        }
-        else {
-            Copy-Item (Join-Path $global:sailor_merchant_path "merchant.json") $savePath
-            $data = Get-Content $savePath | ConvertFrom-Json
-        }
-
-        if ($data.ItemsAvailable) {
-            $data.ItemsAvailable | ForEach-Object {
-                $this.itemsAvailable.Add([Merchant]::ParseItem($_))
-            }
-        }
-        if ($data.ItemsSold) {
-            $data.ItemsSold | ForEach-Object {
-                $this.itemsSold.Add([Merchant]::ParseItem($_))
-            }
-        }
-
-        # Merge : nouveaux items du catalogue source absents de la save
-        $added = $false
-        $sourcePath = Join-Path $global:sailor_merchant_path "merchant.json"
-        if (Test-Path $sourcePath) {
-            $source = Get-Content $sourcePath -Raw | ConvertFrom-Json
-            if ($source.ItemsAvailable) {
-                foreach ($srcItem in $source.ItemsAvailable) {
-                    $known = $this.itemsAvailable | Where-Object { $_.name -eq $srcItem.name }
-                    if (-not $known) { $known = $this.itemsSold | Where-Object { $_.name -eq $srcItem.name } }
-                    if (-not $known) {
-                        $this.itemsAvailable.Add([Merchant]::ParseItem($srcItem))
-                        $added = $true
-                    }
+    [void] Load() {
+        try {
+            $db = [SailorDb]::GetInstance()
+            $avail = [System.Collections.Generic.List[Item]]::new()
+            $sold = [System.Collections.Generic.List[Item]]::new()
+            $rows = $db.Query("SELECT s.qty_available, s.qty_sold, i.name, i.description, i.category, i.price, i.metadata FROM merchant_stock s JOIN item i ON i.name = s.item_name ORDER BY i.sort_order, i.name")
+            foreach ($r in $rows) {
+                $desc = if ($null -eq $r.description -or $r.description -is [DBNull]) { '' } else { [string]$r.description }
+                $cat = if ($null -eq $r.category -or $r.category -is [DBNull]) { '' } else { [string]$r.category }
+                if ([int]$r.qty_available -gt 0) {
+                    $md = [hashtable]([SailorDb]::FromJson([string]$r.metadata))
+                    $avail.Add([Item]::new([string]$r.name, $desc, $cat, [int]$r.price, [int]$r.qty_available, $md))
+                }
+                if ([int]$r.qty_sold -gt 0) {
+                    $md = [hashtable]([SailorDb]::FromJson([string]$r.metadata))
+                    $sold.Add([Item]::new([string]$r.name, $desc, $cat, [int]$r.price, [int]$r.qty_sold, $md))
                 }
             }
+            $this.itemsAvailable = $avail
+            $this.itemsSold = $sold
         }
-        if ($added) { $this.Save() }
-    }
-
-    static [Item] ParseItem($o) {
-        $md = [Hashtable]::new()
-        if ($o.Metadata) {
-            $o.Metadata.PSObject.Properties | ForEach-Object {
-                $md[$_.Name] = $_.Value
-            }
+        catch {
+            Write-Host "Merchant.Load : $($_.Exception.Message)" -ForegroundColor Red
         }
-        # Retrocompatibilité: si quantity manque, par défaut 1
-        $qty = if ($o.quantity) { $o.quantity } else { 1 }
-        return [Item]::new($o.name, $o.description, $o.category, $o.price, $qty, $md)
     }
-
     static [Item] FindByEffect([string] $key) {
         $merchant = [Merchant]::GetInstance()
         foreach ($list in @($merchant.itemsAvailable, $merchant.itemsSold)) {
@@ -172,86 +146,49 @@ class Merchant {
         if ($wallet.valeur -lt $item.price) { return $false }
 
         write-host "Selling : $itemName" -ForegroundColor Green
-        $this.DecrementQuantity($itemName)
-        $bag.AddItem($item)
-        $wallet.AddValue(- $item.price)
-        $this.Save()
+        $m = $this
+        $db = [SailorDb]::GetInstance()
+        $body = {
+            $m.DecrementQuantity($itemName)
+            $bag.AddItem($item)
+            $wallet.AddValue(- $item.price)
+        }.GetNewClosure()
+        try {
+            $db.InTx($body)
+        }
+        catch {
+            $this.Load()
+            $bag.Load()
+            $v = $db.Scalar('SELECT valeur FROM wallet WHERE id=1')
+            if ($null -ne $v) { $wallet.valeur = [long]$v }
+            throw
+        }
         return $true
-    }
-
-    [void] Save() {
-        @{
-            ItemsAvailable = $this.itemsAvailable
-            ItemsSold      = $this.itemsSold
-        } | ConvertTo-Json -Depth 5 | Set-Content $this.SavePath
-        $global:sailor_merchant = $this
-
     }
 
     [void] DecrementQuantity([string] $itemName) {
         $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
+        if (-not $item) { return }
 
-        # debug
-        # write-host "Decrement quantity : $($itemName)" -foregroundColor Yellow
-        
-        if ($item) {
-        
-            # debug
-            # write-host "Decrement quantity - item exist qty - : $($item.quantity)" -foregroundColor Yellow
-        
-            $item.quantity = [Math]::Max(0, $item.quantity - 1)
-            # debug
-            # write-host "Decrement quantity - threasholmd - : $($item.quantity)" -foregroundColor Yellow
-        
-            if ($item.quantity -eq 0) {
-                # debug
-                # write-host "Decrement quantity - removing Item - : $($item.name)" -foregroundColor Yellow
-        
-                $this.itemsAvailable.remove($item)
+        $db = [SailorDb]::GetInstance()
+        $db.InTx({
+                $db.Query('UPDATE merchant_stock SET qty_available = max(0, qty_available - 1) WHERE item_name=@n', @{ n = $itemName }) | Out-Null
+                $db.Query('UPDATE merchant_stock SET qty_sold = qty_sold + 1 WHERE item_name=@n AND qty_available=0', @{ n = $itemName }) | Out-Null
+            }.GetNewClosure())
 
-                # adding to itemSold
-                
-                $soldItem = $this.itemsSold | Where-Object { $_.name -eq $itemName }
-                
-                
-                if ($solditem) {
-                    # debug
-                    # write-host "Decrement quantitys - olditem exist : $($soldItem.name) qty:$($soldItem.quantity)" -foregroundColor Yellow
-                    
-                    $solditem.quantity += 1
-                    # debug
-                    # write-host "Decrement quantity - solditem  $($soldItem.name) new qty:$($soldItem.quantity)" -foregroundColor Yellow
-                   
-                }
-                else {
-                    
-                    $soldItem = [Item]::New($item.name, $item.description, $item.category, $item.price, $item.metadata)
-                    
-                    # debug
-                    # write-host "Decrement quantity - solditem not exist creating: $($soldItem.name) qty:$($soldItem.quantity)" -foregroundColor Yellow
-                    
-                    $soldItem.quantity = 1
-                    # debug
-                    # write-host "Decrement quantity - solditem set: $($soldItem.name) qty:$($soldItem.quantity)" -foregroundColor Yellow
-                    
-                    
-                    $this.itemsSold.add($soldItem)
-
-                    # debug
-                    # write-host "Decrement quantity - added to itemsSold: $($soldItem.name) qty:$($soldItem.quantity)" -foregroundColor Yellow
-                    
-                }
-
+        $item.quantity = [Math]::Max(0, $item.quantity - 1)
+        if ($item.quantity -eq 0) {
+            $this.itemsAvailable.Remove($item) | Out-Null
+            $soldItem = $this.itemsSold | Where-Object { $_.name -eq $itemName }
+            if ($soldItem) {
+                $soldItem.quantity += 1
             }
-
+            else {
+                $soldItem = [Item]::New($item.name, $item.description, $item.category, $item.price, $item.metadata)
+                $soldItem.quantity = 1
+                $this.itemsSold.Add($soldItem)
+            }
         }
-        # debug
-        # write-host "Decrement quantity - New Qty $($item.quantity)" -foregroundColor Yellow
-        # debug
-        # write-host "Decrement quantity - Saving state " -foregroundColor Yellow
-                    
-        $this.Save()
-
     }
 
 
@@ -265,7 +202,66 @@ class Merchant {
         if ($item) { return $item.quantity }
         return 0
     }
+    # Rayons : categories distinctes (minuscules, triees) avec le nombre d'items disponibles
+    [object[]] GetCategories() {
+        $cats = @()
+        $groups = $this.itemsAvailable | Where-Object { $_.IsAvailable() } | Group-Object -Property { ([string]$_.category).ToLower() } | Sort-Object Name
+        foreach ($g in $groups) {
+            $cats += [PSCustomObject]@{ Name = $g.Name; Count = $g.Count }
+        }
+        return $cats
+    }
+
+    # Menu racine "Rayons" : cles 1..n = rayons (ordre de GetCategories), 0 = Tout
+    [string] GetShelvesMenu() {
+        $menu = @{
+            title    = "Marchand - Rayons"
+            subtitle = "solde :  $([Wallet]::GetInstance().valeur) $([Wallet]::GetInstance().devise)"
+            color    = "DarkYellow"
+            options  = @()
+        }
+        $categoryColors = @{
+            "sailor"   = "White"
+            "bigfish"  = "Cyan"
+            "cargo"    = "DarkYellow"
+            "dock"     = "Green"
+            "shortcut" = "Magenta"
+        }
+        $i = 1
+        $total = 0
+        foreach ($c in $this.GetCategories()) {
+            $color = $categoryColors[$c.Name]
+            if (-not $color) { $color = "White" }
+            $menu.options += @{
+                key     = $i.ToString()
+                label   = "$($c.Name) ($($c.Count))"
+                command = "exit"
+                color   = $color
+            }
+            $total += $c.Count
+            $i++
+        }
+        $menu.options += @{
+            key     = "0"
+            label   = "Tout ($total)"
+            command = "exit"
+            color   = "White"
+        }
+        $menu.options += @{
+            key      = "*"
+            label    = "Au revoir ! (autre touche)"
+            catchAll = $true
+            command  = "back"
+            color    = "Gray"
+        }
+        return $menu | ConvertTo-Json -Depth 5
+    }
+
     [string] GetJsonMenu() {
+        return $this.GetJsonMenu("")
+    }
+
+    [string] GetJsonMenu([string] $category) {
 
         $menu = @{
             title    = "Marchand"
@@ -273,15 +269,18 @@ class Merchant {
             color    = "DarkYellow"
             options  = @()
         }
+        if ($category) { $menu.title = "Marchand - $($category.ToLower())" }
         $categoryColors = @{
-            "sailor"  = "White"
-            "bigfish" = "Cyan"
-            "Cargo"   = "DarkYellow"
-            "dock"    = "Green"
+            "sailor"   = "White"
+            "bigfish"  = "Cyan"
+            "cargo"    = "DarkYellow"
+            "dock"     = "Green"
+            "shortcut" = "Magenta"
         }
 
         $optionIndex = 1
-        $this.itemsAvailable 
+        $this.itemsAvailable
+        | Where-Object { (-not $category) -or (([string]$_.category) -ieq $category) }
         | Sort-Object -Property { $_.category + ' ' + ([String] $_.price).PadLeft(9, ' ') } 
         | ForEach-Object {
              
@@ -289,7 +288,7 @@ class Merchant {
                 $shortText = [ItemEffects]::Short($_)
                 $short = if ($shortText) { " · $shortText" } else { "" }
                 if ($_.isAffordable()) {
-                    $optionColor = $categoryColors[$_.category]
+                    $optionColor = $categoryColors[([string]$_.category).ToLower()]
                     $option = @{
                         key     = $optionIndex.ToString()
                         label   = "$($_.name) - $($_.price) $(if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }) (x$($_.quantity))$($short)"

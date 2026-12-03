@@ -1,38 +1,15 @@
-
+﻿
 class DockMap {
     static [System.Collections.Generic.List[String]]    $dockLocations
-    static [string]                                     $SavePath
 
     static [void] init() {
-        if (-not [DockMap]::SavePath) {
-            $dockPath = Join-Path $global:persistent_data "docks.json"
-            [DockMap]::SavePath = $dockPath
+        $list = [System.Collections.Generic.List[String]]::new()
+        foreach ($r in @([SailorDb]::GetInstance().Query('SELECT path FROM dock ORDER BY rowid'))) {
+            $list.Add([string]$r.path)
         }
-        [DockMap]::dockLocations = [System.Collections.Generic.List[String]]::new()
-        
-        if (Test-Path "$([DockMap]::SavePath)") {
-            $data = Get-Content "$([DockMap]::SavePath)" | ConvertFrom-Json
-            if ($data.DockLocations) {
-                [DockMap]::dockLocations = [System.Collections.Generic.List[String]]::new()
-                $data.DockLocations | ForEach-Object {
-                    [DockMap]::dockLocations.Add($_)
-                }
-            }
-        }
+        [DockMap]::dockLocations = $list
     }
 
-    static [void] Save() {
-        if (-not [DockMap]::SavePath) {
-            [DockMap]::SavePath = Join-Path $global:persistent_data "docks.json"
-        }
-        if ($null -eq [DockMap]::dockLocations) {
-            [DockMap]::init()
-        }
-        $data = @{
-            DockLocations = [DockMap]::dockLocations
-        }  | ConvertTo-Json -Depth 10 | Set-Content ([DockMap]::SavePath)
-    }
-   
     static [void] listDocks() {
         if ($null -eq [DockMap]::dockLocations) {
             [DockMap]::init()
@@ -56,8 +33,8 @@ class DockMap {
             [DockMap]::init()
         }
         if (-not [DockMap]::dockLocations.Contains($path)) {
+            [SailorDb]::GetInstance().Query('INSERT OR IGNORE INTO dock (path,added_at) VALUES (@p,@a)', @{ p = $path; a = [SailorDb]::Now() }) | Out-Null
             [DockMap]::dockLocations.Add($path)
-            [DockMap]::Save()
         }
     }
 
