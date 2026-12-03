@@ -15,6 +15,7 @@ class ShortcutDb {
     [int] Count() {
         return @($this.GetAll()).Count
     }
+    
 
     [bool] Exists([string] $path) {
         $rows = $this.Db.Query("SELECT id FROM shortcut WHERE lower(path) = lower(@p);", @{ p = $path })
