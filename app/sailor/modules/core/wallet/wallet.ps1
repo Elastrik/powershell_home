@@ -27,15 +27,25 @@ class Wallet {
         }
     }
 
-    [void] Save() {
+    # Ecriture relative : applique delta puis relit le solde reel
+    hidden [void] ApplyDelta([long] $delta) {
         $db = [SailorDb]::GetInstance()
-        $db.Query('UPDATE wallet SET valeur=@v WHERE id=1', @{ v = [long]$this.valeur }) | Out-Null
+        $db.Query('UPDATE wallet SET valeur = valeur + @a WHERE id=1', @{ a = $delta }) | Out-Null
+        $v = $db.Scalar('SELECT valeur FROM wallet WHERE id=1')
+        if ($null -ne $v) { $this.valeur = [long]$v }
         $global:sailor_wallet = $this
     }
 
+    [void] Save() {
+        # valeur du cache != base : applique l'ecart (relatif) puis relit
+        $db = [SailorDb]::GetInstance()
+        $cur = $db.Scalar('SELECT valeur FROM wallet WHERE id=1')
+        $delta = if ($null -eq $cur) { [long]0 } else { [long]$this.valeur - [long]$cur }
+        $this.ApplyDelta($delta)
+    }
+
     [void] AddValue([long] $amount) {
-        $this.valeur += $amount
-        $this.Save()
+        $this.ApplyDelta($amount)
     }
 
     [void] SetMetadata([string] $key, [object] $value) {

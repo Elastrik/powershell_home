@@ -19,23 +19,75 @@ class DockMap {
             Write-Host $_
         }
     }
+    # Chemin absolu sans separateur final (sauf racine type C:\)
+    static [string] normalize([string] $path) {
+        if ([string]::IsNullOrWhiteSpace($path)) { return '' }
+        $full = [IO.Path]::GetFullPath($path)
+        $root = [IO.Path]::GetPathRoot($full)
+        if ($full.Length -gt $root.Length) { $full = $full.TrimEnd('\') }
+        return $full
+    }
+
+    static [bool] containsPath([string] $path) {
+        $n = [DockMap]::normalize($path)
+        foreach ($d in [DockMap]::dockLocations) {
+            if ([string]::Equals([DockMap]::normalize($d), $n, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        return $false
+    }
+
     static [bool] isDock([string] $path) {
 
         if ($null -eq [DockMap]::dockLocations) {
             [DockMap]::init()
         }
-        
-        $isDock = [DockMap]::dockLocations.Contains($path)
-        return $isDock
+
+        return [DockMap]::containsPath($path)
     }
     static [void] addDock([string] $path) {
         if ($null -eq [DockMap]::dockLocations) {
             [DockMap]::init()
         }
-        if (-not [DockMap]::dockLocations.Contains($path)) {
-            [SailorDb]::GetInstance().Query('INSERT OR IGNORE INTO dock (path,added_at) VALUES (@p,@a)', @{ p = $path; a = [SailorDb]::Now() }) | Out-Null
-            [DockMap]::dockLocations.Add($path)
+        $n = [DockMap]::normalize($path)
+        if ($n -eq '') { return }
+        if (-not [DockMap]::containsPath($n)) {
+            $db = [SailorDb]::GetInstance()
+            $exists = $db.Scalar('SELECT 1 FROM dock WHERE lower(path)=lower(@p)', @{ p = $n })
+            if ($null -eq $exists) {
+                $db.Query('INSERT OR IGNORE INTO dock (path,added_at) VALUES (@p,@a)', @{ p = $n; a = [SailorDb]::Now() }) | Out-Null
+            }
+            [DockMap]::dockLocations.Add($n)
         }
+    }
+    static [void] removeDock([string] $path) {
+        if ($null -eq [DockMap]::dockLocations) {
+            [DockMap]::init()
+        }
+        $n = [DockMap]::normalize($path)
+        [SailorDb]::GetInstance().Query('DELETE FROM dock WHERE lower(path)=lower(@p)', @{ p = $n }) | Out-Null
+        $toRemove = @([DockMap]::dockLocations | Where-Object { [string]::Equals([DockMap]::normalize($_), $n, [StringComparison]::OrdinalIgnoreCase) })
+        foreach ($d in $toRemove) { [DockMap]::dockLocations.Remove($d) | Out-Null }
+    }
+
+    # Port le plus proche : port courant sinon plus long prefixe commun (segments, insensible a la casse), puis ecart de profondeur
+    static [string] closestDock([string] $current) {
+        if ($null -eq [DockMap]::dockLocations) { [DockMap]::init() }
+        if ([DockMap]::containsPath($current)) { return $current }
+        $cur = @([DockMap]::normalize($current).Split('\') | Where-Object { $_ -ne '' })
+        $best = ''
+        $bestCommon = -1
+        $bestGap = [int]::MaxValue
+        foreach ($d in [DockMap]::dockLocations) {
+            $seg = @([DockMap]::normalize($d).Split('\') | Where-Object { $_ -ne '' })
+            $common = 0
+            $max = [math]::Min($cur.Count, $seg.Count)
+            while ($common -lt $max -and [string]::Equals($cur[$common], $seg[$common], [StringComparison]::OrdinalIgnoreCase)) { $common++ }
+            $gap = [math]::Abs($cur.Count - $seg.Count)
+            if ($common -gt $bestCommon -or ($common -eq $bestCommon -and $gap -lt $bestGap)) {
+                $best = $d; $bestCommon = $common; $bestGap = $gap
+            }
+        }
+        return $best
     }
 
 }
@@ -59,19 +111,12 @@ class DockMapRenderer {
         Write-Host " ║~~ Ports connus :"         -ForegroundColor Yellow
         Write-Host " ║" -ForegroundColor DarkYellow
 
-        $closest = ""
-        $closestDepth = [int]::MaxValue
+        $closest = [DockMap]::closestDock($current)
+        $inDock = [DockMap]::isDock($current)
 
         [DockMap]::dockLocations | ForEach-Object {
             $dock = $_
-            $isCurrent = $dock -eq $current
-
-            # calcule la distance dans l'arborescence
-            $depth = [math]::Abs(($current.Split('\').Count) - ($dock.Split('\').Count))
-            if ($depth -lt $closestDepth) {
-                $closestDepth = $depth
-                $closest = $dock
-            }
+            $isCurrent = [string]::Equals([DockMap]::normalize($dock), [DockMap]::normalize($current), [StringComparison]::OrdinalIgnoreCase)
 
             $color = if ($isCurrent) { "Green" } else { "White" }
             $tag = if ($isCurrent) { " ◄ vous êtes ici" } else { "" }
@@ -83,11 +128,11 @@ class DockMapRenderer {
 
         Write-Host " ║" -ForegroundColor DarkYellow
         Write-Host " ╠≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈" -ForegroundColor DarkYellow
-        if ($closest -ne "" -and $closest -ne $current) {
+        if (-not $inDock -and $closest -ne "") {
             Write-Host " ║  Port le plus proche : " -ForegroundColor DarkGray -NoNewline
             Write-Host $closest                   -ForegroundColor Green
         }
-        elseif ($closest -eq $current) {
+        elseif ($inDock) {
             Write-Host " ║  " -ForegroundColor DarkYellow -NoNewLine
             Write-Host "Vous êtes dans un port !" -ForegroundColor Magenta
         }
@@ -105,7 +150,7 @@ class DockMapRenderer {
 Class DockMenu {
     static [string] main() {
         $menu = @{
-            title    = "~~ BIGFISH ~~"
+            title    = "~~ PORT ~~"
             subtitle = "Bienvenue au port [$((Get-Location).Path)]"
             color    = "Green"
             options  = @()

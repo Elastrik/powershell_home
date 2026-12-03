@@ -1,7 +1,7 @@
 class MerchantItemRenderer {
     [void] RenderItem([Item] $item) {
         $statusColor = if ($item.IsAvailable()) { "Yellow" } else { "DarkGray" }
-        $statusText = if ($item.IsAvailable()) { "$($item.name) - $($item.price)\ (x$($item.quantity))" } else { "$($item.name) - INDISPONIBLE" }
+        $statusText = if ($item.IsAvailable()) { "$($item.name) - $($item.price) (x$($item.quantity))" } else { "$($item.name) - INDISPONIBLE" }
         
         Write-Host "  $statusText" -ForegroundColor $statusColor
         
@@ -172,7 +172,9 @@ class Merchant {
 
         $db = [SailorDb]::GetInstance()
         $db.InTx({
-                $db.Query('UPDATE merchant_stock SET qty_available = max(0, qty_available - 1) WHERE item_name=@n', @{ n = $itemName }) | Out-Null
+                $db.Query('UPDATE merchant_stock SET qty_available = qty_available - 1 WHERE item_name=@n AND qty_available > 0', @{ n = $itemName }) | Out-Null
+                $changed = $db.Scalar('SELECT changes()')
+                if ($null -eq $changed -or [int]$changed -lt 1) { throw "Stock epuise : $itemName (vente annulee)" }
                 $db.Query('UPDATE merchant_stock SET qty_sold = qty_sold + 1 WHERE item_name=@n AND qty_available=0', @{ n = $itemName }) | Out-Null
             }.GetNewClosure())
 
@@ -203,9 +205,16 @@ class Merchant {
         return 0
     }
     # Rayons : categories distinctes (minuscules, triees) avec le nombre d'items disponibles
+    # Categorie vide -> 'divers'
+    static [string] NormCat([object] $c) {
+        $s = ([string]$c).Trim().ToLower()
+        if ($s -eq '') { return 'divers' }
+        return $s
+    }
+
     [object[]] GetCategories() {
         $cats = @()
-        $groups = $this.itemsAvailable | Where-Object { $_.IsAvailable() } | Group-Object -Property { ([string]$_.category).ToLower() } | Sort-Object Name
+        $groups = $this.itemsAvailable | Where-Object { $_.IsAvailable() } | Group-Object -Property { [Merchant]::NormCat($_.category) } | Sort-Object Name
         foreach ($g in $groups) {
             $cats += [PSCustomObject]@{ Name = $g.Name; Count = $g.Count }
         }
@@ -280,7 +289,7 @@ class Merchant {
 
         $optionIndex = 1
         $this.itemsAvailable
-        | Where-Object { (-not $category) -or (([string]$_.category) -ieq $category) }
+        | Where-Object { (-not $category) -or ([Merchant]::NormCat($_.category) -eq [Merchant]::NormCat($category)) }
         | Sort-Object -Property { $_.category + ' ' + ([String] $_.price).PadLeft(9, ' ') } 
         | ForEach-Object {
              
@@ -315,6 +324,7 @@ class Merchant {
 
         # Afficher les items indisponibles en grisé (optionnel)
         foreach ($item in $this.itemsSold) {
+            if ($category -and ([Merchant]::NormCat($item.category) -ne [Merchant]::NormCat($category))) { continue }
 
             if (-not $this.isAvailable($item.name)) {
                 $option = @{

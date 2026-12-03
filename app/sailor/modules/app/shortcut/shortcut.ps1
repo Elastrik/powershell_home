@@ -116,7 +116,10 @@ class Shortcut {
                 if ($a.Count -lt 3 -or "$($a[1])" -notmatch '^\d+$') { Write-Host "Usage : shortcut label <n> <nom>" -ForegroundColor Yellow }
                 else { $this.Label([int]"$($a[1])", (($a[2..($a.Count - 1)]) -join " ")) }
             }
-            default { $this.Add($cmd) }
+            default {
+                if ($cmd -match '^\d+$') { $this.Open([int]$cmd) }
+                else { $this.Add($cmd) }
+            }
         }
     }
 
@@ -127,6 +130,8 @@ class Shortcut {
             Write-Host "Ce n'est pas un dossier valide : $inputPath" -ForegroundColor Red
             return
         }
+        # Normalise : pas de '\' final sauf racine de lecteur (C:\)
+        if ($resolved.Length -gt 3) { $resolved = $resolved.TrimEnd('\') }
         if ($this.Store.Exists($resolved)) {
             Write-Host "Shortcut deja enregistre : $resolved" -ForegroundColor Yellow
             return
@@ -224,7 +229,7 @@ class Shortcut {
             Write-Host "+$gain $devise" -ForegroundColor Yellow
 
             $chance = [int]$global:sailor_shortcut_treasure_chance + $bag.GetModifier("ShortcutLuck")
-            if ((Get-Random -Minimum 1 -Maximum 101) -le $chance) {
+            if ($remaining -gt 0 -and (Get-Random -Minimum 1 -Maximum 101) -le $chance) {
                 $chest = [Treasure]::Draw($bag.HasFlag("CanShortcutRareChest"))
                 if ($chest.kind -eq "relic") {
                     $bag.AddItem([Treasure]::NewRelic())

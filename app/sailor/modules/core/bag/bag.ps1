@@ -7,7 +7,10 @@ class ItemEffects {
         if ($null -eq [ItemEffects]::cache) {
             $effects = @{}
             try {
-                $rows = [SailorDb]::GetInstance().Query('SELECT key, app, label, format, kind, base, max, requires FROM item_effect')
+                $sdb = [SailorDb]::GetInstance()
+                $rows = $sdb.Query('SELECT key, app, label, format, kind, base, max, requires FROM item_effect')
+                # Erreur SQL avalée par DataBaseManager (hors transaction) : ne pas mettre en cache un résultat vide
+                if ($sdb.db.LastError) { throw $sdb.db.LastError }
                 foreach ($r in $rows) {
                     $h = @{
                         app    = [string]$r.app
@@ -26,6 +29,7 @@ class ItemEffects {
             }
             catch {
                 Write-Host "⚠ Erreur lors du chargement des effets: $_" -ForegroundColor Red
+                return @{}
             }
             [ItemEffects]::cache = $effects
         }
@@ -152,7 +156,7 @@ class BagRenderer {
 
     [void] RenderItem([Item] $item) {
         $statusColor = if ($item.IsAvailable()) { "Yellow" } else { "DarkGray" }
-        $statusText = if ($item.IsAvailable()) { "✓ $($item.name) (x$($item.quantity)) - $($item.price)$([Wallet]::GetInstance().devise)\" } else { "✗ $($item.name) - INDISPONIBLE" }
+        $statusText = if ($item.IsAvailable()) { "✓ $($item.name) (x$($item.quantity)) - $($item.price)$([Wallet]::GetInstance().devise)" } else { "✗ $($item.name) - INDISPONIBLE" }
         
         Write-Host "  $statusText" -ForegroundColor $statusColor
         
@@ -292,7 +296,15 @@ class Bag {
         $this.stats.lastModified = $now
     }
 
-    [void] RemoveItem([string] $itemName, [int] $quantity = 1) {
+    [void] RemoveItem([string] $itemName) {
+        $this.RemoveItem($itemName, 1)
+    }
+
+    [void] RemoveItem([string] $itemName, [int] $quantity) {
+        if ($quantity -le 0) {
+            Write-Host "✗ Quantité invalide : $quantity" -ForegroundColor Red
+            return
+        }
         $item = $this.items | Where-Object { $_.name -eq $itemName }
 
         if ($null -eq $item) {

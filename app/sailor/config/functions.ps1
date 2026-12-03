@@ -73,7 +73,7 @@ function Merchant {
             else {
                 $cats = @($merchant.GetCategories())
                 $idx = [int]$choice - 1
-                if ($idx -ge 0 -and $idx -lt $cats.Count) { & $showShelf $cats[$idx].Name }
+                if ($idx -ge 0 -and $idx -lt $cats.Count) { & $showShelf $cats[$idx].Name }  # 'divers' = categorie vide (NormCat)
             }
         }
     } while ($choice -match '^\d+$')
@@ -89,6 +89,10 @@ function Dock {
 
 function setDock {
   
+    if (-not [Bag]::GetInstance().CanSetDock()) {
+        Write-Host "Vous ne pouvez pas poser de port pour le moment (verrouillé)." -ForegroundColor Red
+        return
+    }
     if ([DockMap]::isDock((Get-Location).Path)) {
         Write-Host "Il y a deja un port ici" -ForegroundColor Red
     

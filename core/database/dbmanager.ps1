@@ -2,6 +2,8 @@ class DataBaseManager {
     [string] $DbPath
     $Connection
     [bool]   $Verbose = $false
+    [bool]   $ThrowOnError = $false
+    [string] $LastError = $null
 
     # Constructeur standard (silencieux)
     DataBaseManager([string] $dbPath) {
@@ -52,6 +54,7 @@ class DataBaseManager {
             }
         }
         catch {
+            $this.LastError = $_.Exception.Message
             Write-Host "Erreur de connexion : $($_.Exception.Message)" -ForegroundColor Red
             $this.Connection = $null
         }
@@ -80,10 +83,17 @@ class DataBaseManager {
 
     # Exécute une requête SQL paramétrée (protection anti-injection via -SqlParameters).
     [object[]] Query([string] $sql, [hashtable] $parameters) {
+        $this.LastError = $null
         if (-not $this.IsConnected()) {
             $this.Connect()
         }
         if (-not $this.IsConnected()) {
+            if ([string]::IsNullOrEmpty($this.LastError)) {
+                $this.LastError = "Impossible d'exécuter la requête : pas de connexion active."
+            }
+            if ($this.ThrowOnError) {
+                throw [System.InvalidOperationException]::new($this.LastError)
+            }
             Write-Host "Impossible d'exécuter la requête : pas de connexion active." -ForegroundColor Red
             return $null
         }
@@ -94,14 +104,20 @@ class DataBaseManager {
 
         $result = $null
         try {
+            # ErrorAction Stop : toute erreur SQL passe par le catch (LastError renseigné) ;
+            # le catch décide ensuite de lever (ThrowOnError) ou d'afficher et renvoyer $null
             if ($null -ne $parameters) {
-                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql -SqlParameters $parameters
+                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql -SqlParameters $parameters -ErrorAction Stop
             }
             else {
-                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql
+                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql -ErrorAction Stop
             }
         }
         catch {
+            $this.LastError = $_.Exception.Message
+            if ($this.ThrowOnError) {
+                throw
+            }
             Write-Host "Erreur SQL : $($_.Exception.Message)" -ForegroundColor Red
             return $null
         }

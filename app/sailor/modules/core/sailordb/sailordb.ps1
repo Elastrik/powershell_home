@@ -11,6 +11,7 @@ class SailorDb {
     [DataBaseManager] $db
     [string] $DbPath
     [int] $txDepth = 0
+    [bool] $rollbackOnly = $false
 
     SailorDb([string]$path) {
         $this.DbPath = $path
@@ -47,12 +48,15 @@ class SailorDb {
 
     [object[]] Query([string]$sql, [hashtable]$p) {
         $this.Open()
+        # En transaction, db.ThrowOnError = $true : toute erreur SQL leve (connexion conservee)
         if ($null -eq $p) {
             $r = $this.db.Query($sql)
         } else {
             $r = $this.db.Query($sql, $p)
         }
-        if ($this.txDepth -eq 0) { $this.db.Disconnect() }
+        if ($this.txDepth -eq 0) {
+            $this.db.Disconnect()
+        }
         if ($null -eq $r) { return @() }
         return @($r)
     }
@@ -72,25 +76,58 @@ class SailorDb {
     [void] BeginTx() {
         $this.Open()
         if ($this.txDepth -eq 0) {
-            $this.db.Query("BEGIN TRANSACTION;") | Out-Null
+            $this.db.ThrowOnError = $true
+            try {
+                $this.db.Query("BEGIN TRANSACTION;") | Out-Null
+            } catch {
+                $this.db.ThrowOnError = $false
+                $this.db.Disconnect()
+                throw
+            }
         }
         $this.txDepth++
     }
 
     [void] CommitTx() {
-        if ($this.txDepth -gt 0) { $this.txDepth-- }
+        # Aucune transaction active (deja annulee par un rollback imbrique) : jamais de COMMIT
+        if ($this.txDepth -eq 0) { return }
+        $this.txDepth--
         if ($this.txDepth -eq 0) {
-            $this.db.Query("COMMIT;") | Out-Null
-            $this.db.Disconnect()
+            $wasRollbackOnly = $this.rollbackOnly
+            $this.rollbackOnly = $false
+            try {
+                if ($wasRollbackOnly) {
+                    $this.db.Query("ROLLBACK;") | Out-Null
+                } else {
+                    $this.db.Query("COMMIT;") | Out-Null
+                }
+            } finally {
+                $this.db.ThrowOnError = $false
+                $this.db.Disconnect()
+            }
+            if ($wasRollbackOnly) {
+                throw "[SailorDb] transaction annulee (rollback imbrique)"
+            }
         }
     }
 
     [void] RollbackTx() {
-        if ($this.txDepth -gt 0) {
-            $this.db.Query("ROLLBACK;") | Out-Null
+        if ($this.txDepth -gt 1) {
+            # imbrique : on marque rollback-only, le niveau externe annulera
+            $this.rollbackOnly = $true
+            $this.txDepth--
+            return
         }
-        $this.txDepth = 0
-        $this.db.Disconnect()
+        try {
+            if ($this.txDepth -gt 0) {
+                $this.db.Query("ROLLBACK;") | Out-Null
+            }
+        } finally {
+            $this.rollbackOnly = $false
+            $this.txDepth = 0
+            $this.db.ThrowOnError = $false
+            $this.db.Disconnect()
+        }
     }
 
     [void] InTx([scriptblock]$body) {

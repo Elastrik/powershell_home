@@ -118,29 +118,33 @@ class FishNet {
             $fs::DeleteFile($fish.file.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
         }
         else {
-            Remove-Item -LiteralPath $fish.file.FullName
+            Remove-Item -LiteralPath $fish.file.FullName -ErrorAction Stop
         }
     }
 
-    [Fishnet] Sell([fishWallet] $wallet) {
-        foreach ($fish in $this.net) {
-            $wallet.AddCatch($fish)
-            $this.DisposeFile($fish)
+    # Supprime puis credite les poissons de $toSell ; les echecs restent dans le filet
+    hidden [void] SellList([FishFile[]] $toSell, [FishWallet] $wallet) {
+        foreach ($fish in $toSell) {
+            try {
+                $this.DisposeFile($fish)
+            }
+            catch {
+                Write-Host "  Echec de suppression : $($fish.file.Name) ($($_.Exception.Message))" -ForegroundColor Red
+                continue
+            }
+            $wallet.AddCatch($fish) | Out-Null
+            $this.net.Remove($fish) | Out-Null
         }
-
-        $this.net.clear()
         $this.Persist()
+    }
+
+    [Fishnet] Sell([fishWallet] $wallet) {
+        $this.SellList(@($this.net), $wallet)
         return $this
     }
 
     [FishNet] SellByType([string] $typename, [FishWallet] $wallet) {
-        $toSell = @($this.net | Where-Object { $_.fishType.name -eq $typename })
-        foreach ($fish in $toSell) {
-            $wallet.AddCatch($fish)
-            $this.DisposeFile($fish)
-        }
-        $this.net.RemoveAll({ param($f) $f.fishType.name -eq $typename })
-        $this.Persist()
+        $this.SellList(@($this.net | Where-Object { $_.fishType.name -eq $typename }), $wallet)
         return $this
     }
 
@@ -165,7 +169,10 @@ class FishNet {
 
     # Glaciere : persistance du filet
     [void] Persist() {
-        if (-not [Bag]::GetInstance().HasFlag('CanKeepNet')) { return }
+        if (-not [Bag]::GetInstance().HasFlag('CanKeepNet')) {
+            [SailorDb]::GetInstance().Query('DELETE FROM bigfish_net') | Out-Null
+            return
+        }
         $rows = [System.Collections.Generic.List[hashtable]]::new(); $i = 0
         foreach ($f in $this.net) { $rows.Add(@{ path = $f.file.FullName; tag = [string]$f.tag; pos = $i }); $i++ }
         $db = [SailorDb]::GetInstance()
@@ -198,57 +205,47 @@ class Fisher {
     Fisher() {
         $this.net = [Fishnet]::New()
     }
-    [Fisher] Fish() {
-        $capacity = $this.net.getCapacity()
-        Get-ChildItem -File 
-        | Sort-Object Length -Descending 
-        | Select-Object -First $capacity 
-        | ForEach-Object {
-            $fish = [FishFile]::new($_)
-            $this.net.AddFish($fish)
-
+    # Ajoute au filet (sans doublon) les plus gros fichiers, bornes par $max ; type optionnel
+    hidden [void] FillNet([object[]] $files, [string] $typename, [int] $max) {
+        if ($max -le 0) { return }
+        $added = 0
+        foreach ($f in ($files | Sort-Object Length -Descending)) {
+            if ($added -ge $max) { break }
+            if ($this.net.Contains($f.FullName)) { continue }
+            $fish = [FishFile]::new($f)
+            if ($typename -and $fish.fishType.name -ne $typename) { continue }
+            $this.net.net.Add($fish)
+            $added++
         }
+        $this.net.Persist()
+    }
+
+    [Fisher] Fish() {
+        $files = @(Get-ChildItem -File -ErrorAction SilentlyContinue)
+        $this.FillNet($files, '', $this.net.Remaining($false))
+        return $this
+    }
+
+    [Fisher] FishByCount([int] $n) {
+        $files = @(Get-ChildItem -File -ErrorAction SilentlyContinue)
+        $max = [math]::Min($n, $this.net.Remaining($false))
+        $this.FillNet($files, '', $max)
         return $this
     }
 
     [Fisher] FishByType([string] $typename) {
-        $n = $this.net.getCapacity()
-        Get-ChildItem -File | Where-Object { 
-            $fish = [FishFile]::new($_)
-            $fish.fishType.name -eq $typename
-        } 
-        | Sort-Object Length -Descending 
-        | Select-Object -First $n 
-        | ForEach-Object {
-            $fish = [FishFile]::new($_)
-            $this.net.AddFish($fish)
-
-        }
+        $files = @(Get-ChildItem -File -ErrorAction SilentlyContinue)
+        $this.FillNet($files, $typename, $this.net.Remaining($false))
         return $this
     }
     [Fisher] DeepFish() {
-        $count = $this.net.getDeepCapacity()
-        Get-ChildItem -Recurse -File
-        | Sort-Object Length -Descending 
-        | Select-Object -First $count 
-        | ForEach-Object {
-            $fish = [FishFile]::new($_)
-            $this.net.AddFish($fish)
-        }
+        $files = @(Get-ChildItem -Recurse -File -ErrorAction SilentlyContinue)
+        $this.FillNet($files, '', $this.net.Remaining($true))
         return $this
     }
     [Fisher] DeepFishByType([string] $typename) {
-        Get-ChildItem -File -Recurse 
-        | Where-Object { 
-            $fish = [FishFile]::new($_)
-            $fish.fishType.name -eq $typename
-        } 
-        | Sort-Object Length -Descending 
-        | Select-Object -First $this.net.getDeepCapacity()
-        | ForEach-Object {
-            $fish = [FishFile]::new($_)
-            $this.net.AddFish($fish)
-        }
+        $files = @(Get-ChildItem -File -Recurse -ErrorAction SilentlyContinue)
+        $this.FillNet($files, $typename, $this.net.Remaining($true))
         return $this
     }
 
@@ -294,10 +291,10 @@ class Fisher {
     # Bancs : doublons (taille puis hash), garde le plus ancien, copies au filet
     [int] DetectSchools() {
         $added = 0
-        $bySize = Get-ChildItem -File | Group-Object Length | Where-Object { $_.Count -gt 1 }
+        $bySize = Get-ChildItem -File | Where-Object { $_.Length -gt 0 } | Group-Object Length | Where-Object { $_.Count -gt 1 }
         $schoolNo = 0
         foreach ($sizeGroup in $bySize) {
-            $byHash = @($sizeGroup.Group | Get-FileHash | Group-Object Hash | Where-Object { $_.Count -gt 1 })
+            $byHash = @($sizeGroup.Group | Get-FileHash -ErrorAction SilentlyContinue | Group-Object Hash | Where-Object { $_.Count -gt 1 })
             foreach ($school in $byHash) {
                 $schoolNo++
                 $files = @($school.Group | ForEach-Object { Get-Item -LiteralPath $_.Path } | Sort-Object LastWriteTime)
@@ -425,6 +422,19 @@ class FishRenderer {
         elseif ($fish.tag -eq 'algue') { $tagLabel = ' [algue]' }
         Write-Host " — $($fish.displaySize) -$($fish.GetSaleValue())$([Wallet]::GetInstance().devise)$tagLabel" -ForegroundColor $color
     }
+    static [string] FormatSize([long] $bytes) {
+        $unit = 'Go'
+        $size = [math]::Round($bytes / 1GB, 2)
+        if ($size -lt 1) {
+            $unit = 'Mo'
+            $size = [math]::Round($bytes / 1MB, 2)
+            if ($size -lt 1) {
+                $unit = 'Ko'
+                $size = [math]::Round($bytes / 1KB, 2)
+            }
+        }
+        return "$size$unit"
+    }
     [void] RenderWallet([BigFish] $bf) {
         [WalletRenderer]::RenderWallet()
         
@@ -460,49 +470,36 @@ class FishRenderer {
         $savedLocation = ""
         $value = 0
         $length = 0
+        $totalValue = 0
+        $totalLength = 0
         foreach ($fish in $scan) {
             $count++
             $location = $fish.file.DirectoryName
-            $value += $fish.valeur
-            $length += $fish.file.length
 
             if ($location -ne $savedLocation) {
                 if ($savedLocation -ne "") {
-                    $unit = 'Go'
-                    $size = [math]::Round($length / 1GB, 2)
-                    if ($size -lt 1) { 
-                        $unit = 'Mo'
-                        $size = [math]::Round($length / 1MB, 2)
-                        if ($size -lt 1) { 
-                            $unit = 'Ko'
-                            $size = [math]::Round($length / 1KB, 2)
-                        } 
-                    }
-                    $displaysize = "$size" + $unit
-                    Write-Host "Valeur totale : $($value) $([Wallet]::GetInstance().devise) ($($displaysize)) "  -ForegroundColor DarkRed
+                    Write-Host "Valeur totale : $($value) $([Wallet]::GetInstance().devise) ($([FishRenderer]::FormatSize($length))) "  -ForegroundColor DarkRed
+                    $value = 0
+                    $length = 0
                 }
 
                 Write-Host ""
                 Write-Host "Emplacement : [$($location)] " -ForegroundColor Magenta
             }
 
+            $saleValue = $fish.GetSaleValue()
+            $value += $saleValue
+            $length += $fish.file.Length
+            $totalValue += $saleValue
+            $totalLength += $fish.file.Length
+
             $this.RenderFish($fish)
             $savedLocation = $location
         }
-        # dernier enreg
-        $unit = 'Go'
-        $size = [math]::Round($length / 1GB, 2)
-        if ($size -lt 1) { 
-            $unit = 'Mo'
-            $size = [math]::Round($length / 1MB, 2)
-            if ($size -lt 1) { 
-                $unit = 'Ko'
-                $size = [math]::Round($length / 1KB, 2)
-            } 
-        }
-        $displaysize = "$size" + $unit
-        Write-Host "Valeur totale : $($value) $([Wallet]::GetInstance().devise) ($($displaysize)) "  -ForegroundColor DarkRed
-                    
+        # dernier dossier
+        Write-Host "Valeur totale : $($value) $([Wallet]::GetInstance().devise) ($([FishRenderer]::FormatSize($length))) "  -ForegroundColor DarkRed
+        Write-Host "Total general : $($totalValue) $([Wallet]::GetInstance().devise) ($([FishRenderer]::FormatSize($totalLength))) "  -ForegroundColor DarkRed
+
         Write-Host "~ Total : $count poissons  ~" -ForegroundColor Yellow
         Read-Host "[Entrée pour continuer]"        
 
@@ -794,7 +791,6 @@ class BigFishMenu {
     static [string] SailingMenu() {
         $path = (Get-Location).Path
         $isDock = [DockMap]::isDock($path)
-        $portTag = if ($isDock) { " [PORT]" } else { "" }
         $menu = @{
             title    = "~~ BIGFISH - menu de Navigation ~~"
             subtitle = [BigFishMenu]::Location()
@@ -805,7 +801,7 @@ class BigFishMenu {
             $menu.options += @{
                 key     = "C"
                 label   = "Afficher la carte"
-                command = "dock"
+                command = @("dock", "exit")
                 color   = "DarkYellow"
             }
         }
@@ -978,8 +974,9 @@ class BigFish {
                         default { [BigFishMenu]::FishingMenu() }
                     }
                     $choice = [Menu]::New($json).Show()
-                    if ($choice -eq 'Q' -or $choice -eq 'q') {
-                        [BigFishMenu]::Go('quit')
+                    if ($global:sailor_bigfish_screen -eq 'quit') {
+                        # fixe par l'option Quitter du menu ; 'q' seul n'quitte plus
+                        continue
                     }
                     elseif ($screen -eq 'sailing' -and $global:sailor_bigfish_screen -eq 'anchor') {
                         # catch-all de Navigation : nom/prefixe de dossier => on avance, sinon ancre
@@ -1000,36 +997,40 @@ class BigFish {
 
     [void] Fish([string] $param) {
         if (-not $param) {
-            write-host "Fisher.fish()" 
-            $this.Fisher.Fish()
+            $this.Fisher.Fish() | Out-Null
         }
         else {
             # arg peut être un nombre ou un type de poisson
 
             if ($param -match '^\d+$') {
-                # $this.Fisher.FishByCount([int]$param)
+                $this.Fisher.FishByCount([int]$param) | Out-Null
             }
             else {
-                $this.Fisher.FishByType($param)
+                if (-not $this.Require('CanFishByType', 'Pêche par type')) { return }
+                $this.Fisher.FishByType($param) | Out-Null
             }
         }
         $this.Renderer.RenderNet($this)
     }
     [void] DeepFish([string] $param) {
-        # arg peut être un nombre ou un type de poisson
-        if ($param -match '^\d+$') {
-            $this.Fisher.DeepFish()
+        if (-not $this.Require('CanGoDeep', 'Pêche en profondeur')) { return }
+        # arg vide/numérique : pêche profonde ; sinon type de poisson
+        if ([string]::IsNullOrWhiteSpace($param) -or $param -match '^\d+$') {
+            $this.Fisher.DeepFish() | Out-Null
         }
         else {
-            $this.Fisher.DeepFishByType($param)
+            if (-not $this.Require('CanFishByType', 'Pêche par type')) { return }
+            $this.Fisher.DeepFishByType($param) | Out-Null
         }
         $this.Renderer.RenderNet($this)
     }
     [void] Scan([string] $param) {
+        if (-not $this.Require('CanScan', 'Scan')) { return }
         $this.Renderer.RenderScan($this.Fisher.Scan(), $this)
     }
 
     [void] DeepScan([string] $param) {
+        if (-not $this.Require('CanDeepScan', 'Scan en profondeur')) { return }
         $this.Renderer.RenderScan($this.Fisher.DeepScan(), $this)
     }
 
@@ -1046,6 +1047,10 @@ class BigFish {
             $baseTotal += $f.GetBaseSaleValue()
         }
         $devise = [Wallet]::GetInstance().devise
+        if ($sold.Count -eq 0) {
+            Write-Host "  Aucun poisson a vendre." -ForegroundColor DarkGray
+            return
+        }
         Write-Host " "
         Write-Host "  Vendre $($sold.Count) poissons pour $total$devise ? (O/n)" -ForegroundColor Yellow -NoNewline
         $confirm = Read-Host " "
