@@ -9,11 +9,9 @@ $memo_class = Join-Path $global:memo_core_path "memo.ps1"
 $global:memo_store = $null
 
 function memo {
-    $choice = ""
-    while ($choice -ne "Q" -and $choice -ne "q") {
-        $menu = [Menu]::New([MemoMenu]::Main())
-        $choice = $menu.Show()
-    }
+    # Show() boucle tant que l'option catch-all "Quitter" (Q ou toute autre touche) n'est pas choisie
+    $menu = [Menu]::New([MemoMenu]::Main())
+    $menu.Show() | Out-Null
 }
 
 # Affiche la liste des memos dont le rappel est echu (date/heure <= maintenant).

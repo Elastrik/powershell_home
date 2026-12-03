@@ -89,7 +89,7 @@ function New-Profile {
         (Join-Path $base "config\functions.ps1"),
         (Join-Path $base "config\logo.ps1"),
         (Join-Path $base "config\main.menu.json"),
-        (Join-Path $base "config\variable.ps1"),
+        (Join-Path $base "config\variables.ps1"),
         (Join-Path $base "config\welcome.ps1")
     )
 

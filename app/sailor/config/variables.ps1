@@ -12,5 +12,8 @@ $global:sailor_dock_path       = Join-Path $global:sailor_modules "core/dockMap"
 $global:sailor_bigfish_path = Join-Path $global:sailor_modules "app/bigfish"
 $global:sailor_cargo_path   = Join-Path $global:sailor_modules "app/cargo"
 
+# etat de l'ecran courant du menu bigfish (fishing | sailing | anchor | type | quit)
+$global:sailor_bigfish_screen = $null
+
 
 

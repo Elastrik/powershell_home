@@ -68,13 +68,42 @@ Class Cargo {
             "deliver" { $this.Deliver() }
             "sail" { $this.Sail($param[1]) }
             "list" { $this.List() }
+            "gear" { [EquipmentRenderer]::Render('cargo') }
+            "help" { [CargoRenderer]::RenderHelp() }
+            "sailtodock" { $this.SailToDock($param[1]) }
+            "loadmatching" { $this.LoadMatching($param[1]) }
+            "loadfilter" { $this.LoadMatching((Read-Host "Motif (ex. *.pdf)")) }
 
-            # "help" { $this.Renderer.RenderHelp($this) }
             default { 
                 [CargoRenderer]::RenderMainMenu()
             }
         }
     }
+    [void] SailToDock([string] $dest) {
+        if (-not [Bag]::GetInstance().HasFlag('CanSailToDock')) {
+            Write-Host "[Cargo] Boussole de port requise (CanSailToDock)" -ForegroundColor Red
+        }
+        elseif (-not $dest) {
+            [CargoRenderer]::RenderDocksMenu()
+        }
+        else {
+            $this.cargoShip.SailToDock($dest)
+        }
+    }
+
+    [void] LoadMatching([string] $pattern) {
+        if (-not [Bag]::GetInstance().HasFlag('CanBulkLoad')) {
+            Write-Host "[Cargo] Grue de chargement requise (CanBulkLoad)" -ForegroundColor Red
+        }
+        elseif (-not $pattern) {
+            Write-Host "[Cargo].LoadMatching() - no pattern"
+        }
+        else {
+            $count = $this.cargoShip.LoadMatching($pattern)
+            Write-Host "[Cargo] $($count) colis chargé(s) (motif : $($pattern))" -ForegroundColor Green
+        }
+    }
+
     [void] List() {
         write-host "Cargo Payload : "
         $this.cargoShip.payload | ForEach-Object {
@@ -115,8 +144,26 @@ Class Cargo {
 
         if ($confirm -eq "Y" -or $confirm -eq "y") {
 
-            $valueDelivered = $this.cargoShip.Deliver()
+            # modes exclusifs : move (defaut) / zip (CanCompress) / copy (CanSmuggle)
+            $bag = [Bag]::GetInstance()
+            $mode = 'move'
+            $canZip = $bag.HasFlag('CanCompress')
+            $canCopy = $bag.HasFlag('CanSmuggle')
+            if ($canZip -or $canCopy) {
+                $choices = "[M]ove"
+                if ($canZip) { $choices += " / [Z]ip (+20 %)" }
+                if ($canCopy) { $choices += " / [C]opie (gain ÷ 2)" }
+                $answer = Read-Host "Mode de livraison $($choices)"
+                if ($canZip -and $answer -eq "z") { $mode = 'zip' }
+                elseif ($canCopy -and $answer -eq "c") { $mode = 'copy' }
+            }
+
+            $valueDelivered = $this.cargoShip.Deliver($mode)
             $wallet.addValue($valueDelivered)
+
+            foreach ($line in $this.cargoShip.feedback) {
+                Write-Host $line -ForegroundColor Cyan
+            }
         }
         # debug
 
@@ -183,7 +230,7 @@ Class Parcel {
     [float]     $length = 0
     [int]       $price = 0
     [int]       $route = 0
-
+    [System.Collections.Generic.List[string]] $feedback = [System.Collections.Generic.List[string]]::New()
 
     Parcel([String] $filename) {
         # debug
@@ -224,34 +271,74 @@ Class Parcel {
         return $stillthere
     }
 
-    [int] GetTransportPrice() {
-        $total = $this.price
-        
-        # transport price 
-        $routePrice = $this.route * [CargoPrices]::getTransportPrice() 
-        $total += $routePrice
+    # part "route" brute (sans bonus)
+    [double] GetRoutePart() {
+        return $this.route * [CargoPrices]::getTransportPrice()
+    }
 
-        return [Math]::round($total)
+    # gain non arrondi : price + route x (1 + RouteBonus %) -> x1.2 zip -> /2 copie -> x (1 + DockDeliveryBonus %) si port
+    [double] Compute([string] $mode, [bool] $atDock) {
+        $bag = [Bag]::GetInstance()
+        $routePct = $bag.GetModifier('RouteBonus')
+        $value = $this.price + ($this.GetRoutePart() * (1 + $routePct / 100))
+        if ($mode -eq 'zip') { $value = $value * 1.2 }
+        if ($mode -eq 'copy') { $value = $value / 2 }
+        if ($atDock) { $value = $value * (1 + $bag.GetModifier('DockDeliveryBonus') / 100) }
+        return $value
+    }
+
+    [int] GetTransportPrice() {
+        return [Math]::Round($this.Compute('move', $false))
+    }
+
+    # bonus estime (prime de route + contrat portuaire si l'emplacement courant est un port)
+    [int] EstimateBonus() {
+        $atDock = [DockMap]::isDock((Get-Location).Path)
+        $base = $this.price + $this.GetRoutePart()
+        return [int]([Math]::Round($this.Compute('move', $atDock)) - [Math]::Round($base))
     }
 
     [int] Deliver() {
+        return $this.Deliver('move')
+    }
 
-        # debug
-        # write-host "[Parcel] Deliver() - $($this.filename)"
-        
+    [int] Deliver([string] $mode) {
 
         $totalGain = 0
-        if ($this.stillThere()) {
+        $devise = [Wallet]::GetInstance().devise
+        $bag = [Bag]::GetInstance()
+        $this.feedback = [System.Collections.Generic.List[string]]::New()
 
-            # debug
-            # write-host "[Parcel] Deliver() -FileStillThere"
-            
-            $totalGain += $this.GetTransportPrice()
+        if (-not $this.stillThere()) {
+            if ($bag.HasFlag('CargoInsurance')) {
+                $totalGain = $this.price
+                $this.feedback.Add("Assurance fret : colis perdu remboursé (+$($totalGain)$($devise))")
+            }
+        }
+        else {
+            $atDock = [DockMap]::isDock((Get-Location).Path)
+            $totalGain = [int][Math]::Round($this.Compute($mode, $atDock))
 
-            # debug
-            # write-host "[Parcel] Deliver() -FileStillThere - Moving Item"
-            
-            $this.Move()
+            $routePct = $bag.GetModifier('RouteBonus')
+            if ($routePct -gt 0) {
+                $routeGain = [int][Math]::Round($this.GetRoutePart() * $routePct / 100)
+                $this.feedback.Add("Prime de route : +$($routePct) % (+$($routeGain)$($devise))")
+            }
+            if ($mode -eq 'zip') { $this.feedback.Add("Conteneur compresseur : livré en .zip, gain +20 %") }
+            if ($mode -eq 'copy') { $this.feedback.Add("Pavillon de contrebande : copie livrée, gain ÷ 2") }
+            if ($atDock) {
+                $dockPct = $bag.GetModifier('DockDeliveryBonus')
+                if ($dockPct -gt 0) {
+                    $dockGain = $totalGain - [int][Math]::Round($this.Compute($mode, $false))
+                    $this.feedback.Add("Contrat portuaire : +$($dockPct) % (+$($dockGain)$($devise))")
+                }
+            }
+
+            switch ($mode) {
+                'zip' { $this.Zip() }
+                'copy' { $this.Copy() }
+                default { $this.Move() }
+            }
 
             $wallet = [Wallet]::GetInstance()
             $parcelCount = $wallet.GetMetaData("ParcelCount")
@@ -280,6 +367,16 @@ Class Parcel {
         Move-Item -Path $this.startLocation -Destination (Get-Location).Path
     }
 
+    [void] Zip() {
+        $dest = Join-Path (Get-Location).Path "$($this.filename).zip"
+        Compress-Archive -Path $this.startLocation -DestinationPath $dest -Force
+        Remove-Item -Path $this.startLocation -Force
+    }
+
+    [void] Copy() {
+        Copy-Item -Path $this.startLocation -Destination (Get-Location).Path
+    }
+
 }
 
 
@@ -296,17 +393,39 @@ Class CargoShip {
     #  Needs the bag to be loaded
     #  cargo main function declared in sailor/config/functions.ps1 should test if the bag is loaded
     [int] GetCapacity() {
-        $capacity = $this.initialCapacity
+        return $this.initialcapacity + [Bag]::GetInstance().GetModifier('CargoCapacity')
+    }
 
-        $modifiers = 0
-        [Bag]::GetInstance().items | ForEach-Object {
-            if ($_.Metadata["CargoCapacity"]) {
-                $modifiers += ([int]$_.Metadata["CargoCapacity"] * $_.quantity)
+    # charge les fichiers du dossier courant correspondant au motif, jusqu'a capacite
+    [int] LoadMatching([string] $pattern) {
+        $count = 0
+        foreach ($file in @(Get-ChildItem -File | Where-Object { $_.Name -like $pattern })) {
+            if ($this.payload.count -ge $this.GetCapacity()) { break }
+            if (-not $this.isLoaded($file.Name)) {
+                if ($this.Load($file.Name)) { $count++ }
             }
         }
-        $capacity += $modifiers
-        
-        return $capacity
+        return $count
+    }
+
+    # nombre de segments entre deux chemins via l'ancetre commun (montees + descentes)
+    static [int] PathDistance([string] $from, [string] $to) {
+        $a = @($from -split '[\\/]' | Where-Object { $_ })
+        $b = @($to -split '[\\/]' | Where-Object { $_ })
+        $common = 0
+        while ($common -lt $a.Count -and $common -lt $b.Count -and $a[$common] -eq $b[$common]) { $common++ }
+        return ($a.Count - $common) + ($b.Count - $common)
+    }
+
+    [void] SailToDock([string] $dest) {
+        if (Test-Path $dest) {
+            $segments = [CargoShip]::PathDistance((Get-Location).Path, (Resolve-Path $dest).Path)
+            foreach ($p in $this.payload) { $p.route += $segments }
+            Set-Location $dest
+        }
+        else {
+            Write-host "[Cargoship] SailToDock() - location not found : $dest"
+        }
     }
 
     [bool] Load([String] $filename) {
@@ -327,9 +446,16 @@ Class CargoShip {
     }
 
 
+    [System.Collections.Generic.List[string]] $feedback = [System.Collections.Generic.List[string]]::New()
+
     [int] Deliver() {
+        return $this.Deliver('move')
+    }
+
+    [int] Deliver([string] $mode) {
         $gain = 0
-        
+        $this.feedback = [System.Collections.Generic.List[string]]::New()
+
         # debug
         # write-host "[Cargoship] Deliver()"
         
@@ -338,7 +464,8 @@ Class CargoShip {
             # debug
             # write-host "[Cargoship] Deliver() - Parcel filename : $($parcel.filename) delivering" 
         
-            $gain += $_.Deliver()
+            $gain += $_.Deliver($mode)
+            foreach ($line in $_.feedback) { $this.feedback.Add("[$($_.filename)] $($line)") }
 
 
             #  on retire le parce le la liste
@@ -429,10 +556,11 @@ class CargoMenu {
         }
 
         $options = @{
-            key     = "Q"
-            label   = "Quitter CARGO"
-            command = "exit"
-            color   = "Gray"
+            key      = "*"
+            label    = "Quitter CARGO (autre touche)"
+            command  = "exit"
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
 
@@ -460,7 +588,22 @@ class CargoMenu {
             }
             $menu.options += $options
         }
+        else {
+            $menu.options += [Merchant]::LockedOption('CanShowMap', 'Afficher la carte', 'M')
+        }
 
+        if ([Bag]::GetInstance().HasFlag('CanSailToDock')) {
+            $options = @{
+                key     = "G"
+                label   = "Boussole : naviguer vers un port"
+                command = @("exit", "[CargoRenderer]::RenderDocksMenu()")
+                color   = "Cyan"
+            }
+            $menu.options += $options
+        }
+        else {
+            $menu.options += [Merchant]::LockedOption('CanSailToDock', 'Naviguer vers un port', 'G')
+        }
 
         $options = @{
             key     = "B"
@@ -515,6 +658,9 @@ class CargoMenu {
                 }
                 $menu.options += $options
             }
+            else {
+                $menu.options += [Merchant]::LockedOption('CanSetDock', "Poser un quai d'appoint", 'S')
+            }
         }
 
 
@@ -544,13 +690,47 @@ class CargoMenu {
             $menu.options += $options
         }
         $options = @{
-            key     = "Q"
-            label   = "Menu Principal"
-            command = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color   = "Gray"
+            key      = "*"
+            label    = "Menu Principal (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
         
+        return $menu | ConvertTo-Json -Depth 5
+    }
+
+    static [String] GetDocksMenu() {
+        if ($null -eq [DockMap]::dockLocations) { [DockMap]::init() }
+
+        $menu = @{
+            title    = "~~ CARGO BOUSSOLE - PORTS ~~ "
+            subtitle = "Emplacement : $((Get-Location).Path)"
+            color    = "DarkGray"
+            options  = @()
+        }
+        $optionKey = 1
+        foreach ($dock in @([DockMap]::dockLocations)) {
+            if ($dock) {
+                $options = @{
+                    key     = ($optionKey++).toString()
+                    label   = $dock
+                    command = @("cargo sailtodock '$dock'", "exit", "[CargoRenderer]::RenderSailingMenu()")
+                    color   = "Green"
+                }
+                $menu.options += $options
+            }
+        }
+        $options = @{
+            key      = "*"
+            label    = "Retour navigation (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderSailingMenu()")
+            color    = "Gray"
+            catchAll = $true
+        }
+        $menu.options += $options
+
         return $menu | ConvertTo-Json -Depth 5
     }
 
@@ -600,13 +780,36 @@ class CargoMenu {
                 color   = $color
             }
             $menu.options += $options
-        }    
+        }
+
+        if ([Bag]::GetInstance().HasFlag('CanBulkLoad')) {
+            $options = @{
+                key     = "A"
+                label   = "Tout charger"
+                command = @("cargo loadmatching '*'", "exit", "[CargoRenderer]::RenderLoadingMenu()")
+                color   = "Yellow"
+            }
+            $menu.options += $options
+
+            $options = @{
+                key     = "F"
+                label   = "Charger par filtre"
+                command = @("cargo loadfilter", "exit", "[CargoRenderer]::RenderLoadingMenu()")
+                color   = "Yellow"
+            }
+            $menu.options += $options
+        }
+        else {
+            $menu.options += [Merchant]::LockedOption('CanBulkLoad', 'Tout charger', 'A')
+            $menu.options += [Merchant]::LockedOption('CanBulkLoad', 'Charger par filtre', 'F')
+        }
 
         $options = @{
-            key     = "Q"
-            label   = "Menu Principal"
-            command = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color   = "Gray"
+            key      = "*"
+            label    = "Menu Principal (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
         
@@ -650,7 +853,33 @@ Class CargoRenderer {
         write-host "                                 █" -ForegroundColor DarkGray
         
         write-host "█_____________________________________________________█" -ForegroundColor DarkGray
-        
+
+        [EquipmentRenderer]::Render('cargo')
+    }
+
+    static [void] RenderHelp() {
+        Write-Host ""
+        Write-Host "~~ [AIDE CARGO] ~~" -ForegroundColor Magenta
+        Write-Host "cargo                      : menu principal"
+        Write-Host "cargo load <fichier>       : charger un fichier"
+        Write-Host "cargo loadmatching <motif> : charger par motif (ex. *.pdf) [Grue de chargement]"
+        Write-Host "cargo loadfilter           : charger par filtre (saisie du motif) [Grue de chargement]"
+        Write-Host "cargo sail <chemin>        : naviguer"
+        Write-Host "cargo sailtodock [chemin]  : saut direct vers un port [Boussole de port]"
+        Write-Host "cargo deliver              : livrer (zip [Conteneur compresseur], copie [Pavillon de contrebande])"
+        Write-Host "cargo list                 : contenu de la cale"
+        Write-Host "cargo gear                 : équipement actif"
+        Write-Host "cargo help                 : cette aide"
+        Write-Host "Bonus passifs : [Prime de route] [Contrat portuaire] [Assurance fret]"
+        Write-Host ""
+    }
+
+    static [void] RenderDocksMenu() {
+        [CargoRenderer]::RenderLogo()
+        [CargoRenderer]::RenderCargoshipInfo()
+        [Menu]::New(
+            [CargoMenu]::GetDocksMenu()
+        ).show()
     }
     static [void] RenderMainMenu() {
         
@@ -695,6 +924,12 @@ Class CargoRenderer {
             Write-Host " -> " -ForegroundColor DarkMagenta -NoNewline
             Write-Host "$(([String]$_.getTransportPrice() + $devise).PadLeft(5,' '))" -ForegroundColor White 
             
+            $estimate = $_.EstimateBonus()
+            $estimateLabel = "prime de route"
+            if ([DockMap]::isDock((Get-Location).Path)) { $estimateLabel += " + port" }
+            Write-Host ">  bonus estimé ($($estimateLabel)) : " -ForegroundColor DarkMagenta -NoNewLine
+            Write-Host "+$($estimate)$($devise)" -ForegroundColor Green
+
             Write-Host ">  -[ Origine : " -ForegroundColor Magenta -NoNewLine
             Write-Host " $($_.startLocation)" -ForegroundColor Gray -NoNewline
             Write-Host " ]" -ForegroundColor Magenta

@@ -9,9 +9,9 @@ class MerchantItemRenderer {
         Write-Host "    $($item.description)" -ForegroundColor $descColor
         
         if ($item.Metadata.Count -gt 0) {
-            Write-Host "    Détails :" -ForegroundColor $(if ($item.IsAvailable()) { "Magenta" } else { "DarkGray" })
-            $item.Metadata.GetEnumerator() | ForEach-Object {
-                Write-Host "      $($_.Key) : $($_.Value)" -ForegroundColor $(if ($item.IsAvailable()) { "White" } else { "DarkGray" })
+            Write-Host "    Effets :" -ForegroundColor $(if ($item.IsAvailable()) { "Magenta" } else { "DarkGray" })
+            foreach ($line in [ItemEffects]::DescribeItem($item, 1)) {
+                Write-Host "      $line" -ForegroundColor $(if ($item.IsAvailable()) { "White" } else { "DarkGray" })
             }
         }
     }
@@ -42,55 +42,141 @@ class Merchant {
             Copy-Item (Join-Path $global:sailor_merchant_path "merchant.json") $savePath
             $data = Get-Content $savePath | ConvertFrom-Json
         }
-        
-           
+
         if ($data.ItemsAvailable) {
             $data.ItemsAvailable | ForEach-Object {
-
-                $md = [Hashtable]::new()
-                if ($_.Metadata) {
-                    $_.Metadata.PSObject.Properties | ForEach-Object {
-                        $md[$_.Name] = $_.Value
-                    }
-                }
-                # Retrocompatibilité: si quantity manque, par défaut 1
-                $qty = if ($_.quantity) { $_.quantity } else { 1 }
-                # write-host "Merchant Loading Available : $($_.name) - Cat: $($_.category)"
-                $item = [Item]::new($_.name, $_.description, $_.category, $_.price, $qty, $md)
-                $this.itemsAvailable += $item
+                $this.itemsAvailable.Add([Merchant]::ParseItem($_))
             }
         }
         if ($data.ItemsSold) {
             $data.ItemsSold | ForEach-Object {
-
-                $md = [Hashtable]::new()
-                if ($_.Metadata) {
-                    $_.Metadata.PSObject.Properties | ForEach-Object {
-                        $md[$_.Name] = $_.Value
-                    }
-                }
-                $qty = if ($_.quantity) { $_.quantity } else { 1 }
-                $item = [Item]::new($_.name, $_.description, $_.category, $_.price, $qty, $md) 
-                $this.itemsSold += $item
+                $this.itemsSold.Add([Merchant]::ParseItem($_))
             }
         }
-        
-        
+
+        # Merge : nouveaux items du catalogue source absents de la save
+        $added = $false
+        $sourcePath = Join-Path $global:sailor_merchant_path "merchant.json"
+        if (Test-Path $sourcePath) {
+            $source = Get-Content $sourcePath -Raw | ConvertFrom-Json
+            if ($source.ItemsAvailable) {
+                foreach ($srcItem in $source.ItemsAvailable) {
+                    $known = $this.itemsAvailable | Where-Object { $_.name -eq $srcItem.name }
+                    if (-not $known) { $known = $this.itemsSold | Where-Object { $_.name -eq $srcItem.name } }
+                    if (-not $known) {
+                        $this.itemsAvailable.Add([Merchant]::ParseItem($srcItem))
+                        $added = $true
+                    }
+                }
+            }
+        }
+        if ($added) { $this.Save() }
     }
 
-    [void]  SellItem([string] $itemName, [Bag] $bag, [Wallet] $wallet) {
-        write-host "Selling : $itemName" -ForegroundColor Green
-
-        $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
-        if ($item -and $item.IsAvailable()) {
-            # write-host "SellItem - Decrementing" -ForegroundColor Green
-            $this.DecrementQuantity($itemName)
-            # write-host "SellItem - qty : $($item.quantity)" -ForegroundColor Green
-            
-            $bag.AddItem($item)
-            $wallet.AddValue(- $item.price)
-            $this.Save()
+    static [Item] ParseItem($o) {
+        $md = [Hashtable]::new()
+        if ($o.Metadata) {
+            $o.Metadata.PSObject.Properties | ForEach-Object {
+                $md[$_.Name] = $_.Value
+            }
         }
+        # Retrocompatibilité: si quantity manque, par défaut 1
+        $qty = if ($o.quantity) { $o.quantity } else { 1 }
+        return [Item]::new($o.name, $o.description, $o.category, $o.price, $qty, $md)
+    }
+
+    static [Item] FindByEffect([string] $key) {
+        $merchant = [Merchant]::GetInstance()
+        foreach ($list in @($merchant.itemsAvailable, $merchant.itemsSold)) {
+            foreach ($i in $list) {
+                if ($i.Metadata.ContainsKey($key)) { return $i }
+            }
+        }
+        return $null
+    }
+
+    static [Hashtable] LockedOption([string] $effectKey, [string] $functionLabel, [string] $menuKey) {
+        $item = [Merchant]::FindByEffect($effectKey)
+        $devise = if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }
+        if ($null -eq $item) {
+            $label = "🔒 $functionLabel — indisponible"
+            $msg = "$functionLabel est indisponible."
+        }
+        else {
+            $label = "🔒 $functionLabel — $($item.name) chez le marchand ($($item.price)$devise)"
+            $msg = "$functionLabel est verrouillé : achetez '$($item.name)' chez le marchand ($($item.price)$devise)."
+        }
+        return @{
+            key     = $menuKey
+            label   = $label
+            command = "Write-Host '$($msg.Replace("'", "''"))' -ForegroundColor DarkGray"
+            color   = "DarkGray"
+        }
+    }
+
+    static [void] MerchantInspect([string] $name) {
+        $merchant = [Merchant]::GetInstance()
+        $bag = [Bag]::GetInstance()
+        $devise = if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }
+        $item = $merchant.itemsAvailable | Where-Object { $_.name -eq $name }
+        if (-not $item -or -not $item.IsAvailable()) {
+            Write-Host "Désolé, cet article n'est pas disponible." -ForegroundColor Red
+            return
+        }
+
+        Write-Host ""
+        Write-Host "  $($item.name) - $($item.price)$devise (stock : x$($item.quantity))" -ForegroundColor Yellow
+        Write-Host "    $($item.description)" -ForegroundColor Gray
+        $owned = $bag.GetItem($name)
+
+        foreach ($entry in $item.Metadata.GetEnumerator()) {
+            $key = [string] $entry.Key
+            Write-Host "    • $([ItemEffects]::Describe($key, $entry.Value, 1))" -ForegroundColor White
+            $e = [ItemEffects]::Get($key)
+            if ($null -eq $e) { continue }
+
+            if ([string] $e["kind"] -eq "modifier") {
+                if ($owned) {
+                    $current = $bag.GetModifier($key)
+                    $after = $current + [int] $entry.Value
+                    if ($e.ContainsKey("max")) { $after = [Math]::Min($after, [int] $e["max"]) }
+                    $fmt = [string] $e["format"]
+                    Write-Host "    Vous possédez : x$($owned.quantity) — effet actuel $($fmt -f $current) → après achat $($fmt -f $after)" -ForegroundColor Cyan
+                }
+            }
+            elseif ([string] $e["kind"] -eq "flag") {
+                if ($bag.HasFlag($key)) {
+                    Write-Host "    Déjà possédé" -ForegroundColor Cyan
+                }
+            }
+
+            if ($e.ContainsKey("requires") -and -not $bag.HasFlag([string] $e["requires"])) {
+                $req = [Merchant]::FindByEffect([string] $e["requires"])
+                $reqName = if ($req) { $req.name } else { [string] $e["requires"] }
+                Write-Host "    ⚠ Nécessite : $reqName" -ForegroundColor Yellow
+            }
+        }
+        Write-Host ""
+
+        $answer = Read-Host "Acheter '$($item.name)' pour $($item.price)$devise ? [Y/N]"
+        if ($answer -match '^[YyOo]') {
+            [Merchant]::MerchantSell($name)
+        }
+        else {
+            Write-Host "Achat annulé." -ForegroundColor DarkGray
+        }
+    }
+    [bool]  SellItem([string] $itemName, [Bag] $bag, [Wallet] $wallet) {
+        $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
+        if (-not ($item -and $item.IsAvailable())) { return $false }
+        if ($wallet.valeur -lt $item.price) { return $false }
+
+        write-host "Selling : $itemName" -ForegroundColor Green
+        $this.DecrementQuantity($itemName)
+        $bag.AddItem($item)
+        $wallet.AddValue(- $item.price)
+        $this.Save()
+        return $true
     }
 
     [void] Save() {
@@ -176,7 +262,8 @@ class Merchant {
 
     [int] GetQuantity([string] $itemName) {
         $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
-        return if ($item) { $item.quantity } else { 0 }
+        if ($item) { return $item.quantity }
+        return 0
     }
     [string] GetJsonMenu() {
 
@@ -190,8 +277,7 @@ class Merchant {
             "sailor"  = "White"
             "bigfish" = "Cyan"
             "Cargo"   = "DarkYellow"
-            
-            
+            "dock"    = "Green"
         }
 
         $optionIndex = 1
@@ -200,12 +286,14 @@ class Merchant {
         | ForEach-Object {
              
             if ($_.IsAvailable()) {
+                $shortText = [ItemEffects]::Short($_)
+                $short = if ($shortText) { " · $shortText" } else { "" }
                 if ($_.isAffordable()) {
                     $optionColor = $categoryColors[$_.category]
                     $option = @{
                         key     = $optionIndex.ToString()
-                        label   = "$($_.name) - $($_.price) $(if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }) (x$($_.quantity))"
-                        command = @("[Merchant]::MerchantSell( '$($_.name)')", "exit")    
+                        label   = "$($_.name) - $($_.price) $(if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }) (x$($_.quantity))$($short)"
+                        command = @("[Merchant]::MerchantInspect('$($_.name.Replace("'", "''"))')", "exit")
                         color   = "$($optionColor)"
                     }
                 }
@@ -214,7 +302,7 @@ class Merchant {
 
                     $option = @{
                         key     = $optionIndex.ToString()
-                        label   = "$($_.name) - $($_.price) $(if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }) (x$($_.quantity))"
+                        label   = "$($_.name) - $($_.price) $(if ([Wallet]::GetInstance().devise) { [Wallet]::GetInstance().devise } else { '$' }) (x$($_.quantity))$($short)"
                         command = @("Write-host 'Solde insuffisant' -ForegroundColor Red")
                         color   = "$($optionColor)"
                     }
@@ -240,10 +328,11 @@ class Merchant {
         }
 
         $options = @{
-            key     = "R"
-            label   = "Au revoir !"
-            command = "back"
-            color   = "Gray"
+            key      = "*"
+            label    = "Au revoir ! (autre touche)"
+            catchAll = $true
+            command  = "back"
+            color    = "Gray"
         }
         $menu.options += $options
         return $menu | ConvertTo-Json -Depth 5
@@ -256,12 +345,14 @@ class Merchant {
 
         $wallet = [Wallet]::GetInstance()
 
-        if ($merchant.IsAvailable($itemName)) {
-            $merchant.SellItem($itemName, $bag, $wallet)
+        if (-not $merchant.IsAvailable($itemName)) {
+            Write-Host "Désolé, cet article n'est pas disponible." -ForegroundColor Red
+        }
+        elseif ($merchant.SellItem($itemName, $bag, $wallet)) {
             Write-Host " ** Vous avez acheté : $itemName" -ForegroundColor Green
         }
         else {
-            Write-Host "Désolé, cet article n'est pas disponible." -ForegroundColor Red
+            Write-Host "Solde insuffisant." -ForegroundColor Red
         }
     }
 

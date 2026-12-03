@@ -45,8 +45,8 @@ menu
 welcome
 "@
 
-# 6. config\variable.ps1
-Set-Content (Join-Path $profilePath "config\variable.ps1") @"
+# 6. config\variables.ps1
+Set-Content (Join-Path $profilePath "config\variables.ps1") @"
 `$global:profile_name     = "$name"
 `$global:profile_path     = "`$global:PSConfigRoot\home\profile\$name"
 `$global:default_location = "`$global:PSConfigRoot\home"

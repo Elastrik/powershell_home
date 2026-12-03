@@ -42,7 +42,7 @@ function Merchant {
     $menuData = $merchant.GetJsonMenu()
     $menu = [Menu]::new($menuData)
     $choice = $menu.Show()
-    while ($choice -ne "Q" -and $choice -ne "q" -and $choice -and "R" -and $choice -ne "r") {
+    while ($choice -match '^\d+$') {
         $menuData = $merchant.GetJsonMenu()
         $menu = [Menu]::new($menuData)
         $choice = $menu.Show()
