@@ -56,7 +56,7 @@ home/profile/<Profil>/
 ├── core.txt           # liste des Core à charger
 ├── app.txt            # liste des App à charger
 ├── config/
-│   ├── variable.ps1   # ⚠️ singulier — exception propre au profil uniquement
+│   ├── variables.ps1
 │   ├── functions.ps1
 │   ├── alias.ps1
 │   ├── logo.ps1
@@ -69,6 +69,5 @@ home/profile/<Profil>/
 
 - Core ne dépend jamais d'App ; tous les Core sont chargés avant les App (`apploader.ps1`).
 - Ordre de chargement d'un module : `variables.ps1` → `functions.ps1` → `alias.ps1`.
-- Seul `home/profile/<Profil>/config/variable.ps1` est au singulier ; partout ailleurs
-  (Core, App, modules internes) c'est `variables.ps1` (pluriel).
+- Toujours `variables.ps1` (pluriel) : Core, App, modules internes et profils.
 

@@ -1,5 +1,81 @@
 
 
+class ItemEffects {
+    static [Hashtable] $cache = $null
+
+    static [Hashtable] Load() {
+        if ($null -eq [ItemEffects]::cache) {
+            $effects = @{}
+            try {
+                $path = Join-Path $global:sailor_merchant_path "merchant.json"
+                if (Test-Path $path) {
+                    $data = Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
+                    if ($data -and $data.ContainsKey("Effects") -and $data["Effects"]) {
+                        $effects = [Hashtable] $data["Effects"]
+                    }
+                }
+            }
+            catch {
+                Write-Host "⚠ Erreur lors du chargement des effets: $_" -ForegroundColor Red
+            }
+            [ItemEffects]::cache = $effects
+        }
+        return [ItemEffects]::cache
+    }
+
+    static [void] Reset() {
+        [ItemEffects]::cache = $null
+    }
+
+    static [Hashtable] Get([string] $key) {
+        $effects = [ItemEffects]::Load()
+        if ($effects.ContainsKey($key)) { return [Hashtable] $effects[$key] }
+        return $null
+    }
+
+    static [string] Describe([string] $key, $value, [int] $qty) {
+        $e = [ItemEffects]::Get($key)
+        if ($null -eq $e) { return "${key} : $value" }
+
+        $label = [string] $e["label"]
+        $format = [string] $e["format"]
+        switch ([string] $e["kind"]) {
+            "modifier" {
+                $total = [int] $value * $qty
+                if ($e.ContainsKey("max")) { $total = [Math]::Min($total, [int] $e["max"]) }
+                return "$label : $($format -f $total)"
+            }
+            "flag" { return "$label : $format" }
+            "data" { return "$label : $value" }
+        }
+        return "${key} : $value"
+    }
+
+    static [string] Short([Item] $item) {
+        $parts = @()
+        foreach ($entry in $item.Metadata.GetEnumerator()) {
+            $e = [ItemEffects]::Get([string] $entry.Key)
+            if ($null -eq $e) { continue }
+            switch ([string] $e["kind"]) {
+                "modifier" {
+                    $v = [int] $entry.Value
+                    if ($e.ContainsKey("max")) { $v = [Math]::Min($v, [int] $e["max"]) }
+                    $parts += "$(([string] $e["format"]) -f $v) $(([string] $e["label"]).ToLower())"
+                }
+                "flag" { $parts += [string] $e["label"] }
+            }
+        }
+        return ($parts -join ", ")
+    }
+
+    static [string[]] DescribeItem([Item] $item, [int] $qty) {
+        $lines = @()
+        foreach ($entry in $item.Metadata.GetEnumerator()) {
+            $lines += [ItemEffects]::Describe([string] $entry.Key, $entry.Value, $qty)
+        }
+        return $lines
+    }
+}
 class Item {
     [string] $name
     [string] $description
@@ -75,9 +151,9 @@ class BagRenderer {
         Write-Host "    └─ $($item.description)" -ForegroundColor $descColor
         
         if ($item.metadata.Count -gt 0) {
-            Write-Host "    └─ Propriétés :" -ForegroundColor $(if ($item.IsAvailable()) { "Magenta" } else { "DarkGray" })
-            $item.metadata.GetEnumerator() | ForEach-Object {
-                Write-Host "       • $($_.Key) : $($_.Value)" -ForegroundColor $(if ($item.IsAvailable()) { "White" } else { "DarkGray" })
+            Write-Host "    └─ Effets :" -ForegroundColor $(if ($item.IsAvailable()) { "Magenta" } else { "DarkGray" })
+            foreach ($line in [ItemEffects]::DescribeItem($item, $item.quantity)) {
+                Write-Host "       • $line" -ForegroundColor $(if ($item.IsAvailable()) { "White" } else { "DarkGray" })
             }
         }
     }
@@ -102,6 +178,29 @@ class BagRenderer {
     }
 }
 
+class EquipmentRenderer {
+    static [void] Render([string] $app) {
+        $effects = [Bag]::GetInstance().GetActiveEffects($app)
+        Write-Host ""
+        Write-Host "╔═══════════════════════════════════════╗" -ForegroundColor Cyan
+        Write-Host "║ ÉQUIPEMENT ACTIF                      ║" -ForegroundColor Cyan
+        Write-Host "╚═══════════════════════════════════════╝" -ForegroundColor Cyan
+        if ($effects.Count -eq 0) {
+            Write-Host "  Aucun équipement — visitez le marchand" -ForegroundColor DarkGray
+        }
+        else {
+            foreach ($fx in $effects) {
+                if ($fx.active) {
+                    Write-Host "  • $($fx.text)" -ForegroundColor White
+                }
+                else {
+                    Write-Host "  • $($fx.text) (inactif : prérequis manquant)" -ForegroundColor DarkGray
+                }
+            }
+        }
+        Write-Host ""
+    }
+}
 class Bag {
     [System.Collections.Generic.List[Item]] $items
     [int] $maxCapacity
@@ -238,30 +337,81 @@ class Bag {
         }
         return $this.GetItemCount() -ge $this.maxCapacity
     }
-    [bool] CanSetDock() {
-        $CanSetDock = $false
-        
-        # write-Host $b
-        $this.items | ForEach-Object {
-            if ($_.Metadata["CanSetDock"] -and $_.Metadata["CanSetDock"] -eq "true") {
-                $CanSetDock = $true
+    [bool] HasFlag([string] $key) {
+        foreach ($i in $this.items) {
+            if ($i.quantity -gt 0 -and $i.Metadata.ContainsKey($key) -and ([string] $i.Metadata[$key] -eq 'true')) {
+                return $true
             }
         }
-        return $CanSetDock
+        return $false
+    }
+
+    [int] GetModifier([string] $key) {
+        $total = 0
+        foreach ($i in $this.items) {
+            if ($i.Metadata.ContainsKey($key)) {
+                $total += [int] $i.Metadata[$key] * $i.quantity
+            }
+        }
+        $e = [ItemEffects]::Get($key)
+        if ($null -ne $e -and $e.ContainsKey("max")) {
+            $total = [Math]::Min($total, [int] $e["max"])
+        }
+        return $total
+    }
+
+    [string] GetData([string] $key) {
+        foreach ($i in $this.items) {
+            if ($i.Metadata.ContainsKey($key)) {
+                return [string] $i.Metadata[$key]
+            }
+        }
+        return $null
+    }
+
+    [Hashtable[]] GetActiveEffects([string] $app) {
+        $result = @()
+        $all = [ItemEffects]::Load()
+        foreach ($key in ($all.Keys | Sort-Object)) {
+            $e = [Hashtable] $all[$key]
+            if ([string] $e["app"] -ne $app) { continue }
+            $label = [string] $e["label"]
+            $kind = [string] $e["kind"]
+            $total = $null
+            $text = ""
+            if ($kind -eq "flag") {
+                if (-not $this.HasFlag($key)) { continue }
+                $total = $true
+                $text = "$label : actif"
+            }
+            elseif ($kind -eq "modifier") {
+                $mod = $this.GetModifier($key)
+                if ($mod -le 0) { continue }
+                $total = $mod
+                if ($e.ContainsKey("base")) {
+                    $base = [int] $e["base"]
+                    $text = "$label : $base + $mod = $($base + $mod)"
+                }
+                else {
+                    $text = "$label : $(([string] $e["format"]) -f $mod)"
+                }
+            }
+            else { continue }
+            $active = $true
+            if ($e.ContainsKey("requires") -and -not $this.HasFlag([string] $e["requires"])) { $active = $false }
+            $result += @{ key = $key; label = $label; kind = $kind; total = $total; text = $text; active = $active }
+        }
+        return $result
+    }
+
+    [bool] CanSetDock() {
+        return $this.HasFlag("CanSetDock")
     }
 
     [bool] CanShowMap() {
-        $canShowMap = $false
-        
-        $this.items | ForEach-Object {
-            if ($_.Metadata["CanShowMap"] -and $_.Metadata["CanShowMap"] -eq "true") {
-                $canShowMap = $true
-            }
-        }
-        return $canShowMap
+        return $this.HasFlag("CanShowMap")
     }
 }
-
 
 
 # Set-Alias bd Bag

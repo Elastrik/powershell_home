@@ -4,6 +4,7 @@ class MenuItem {
     [string[]] $Command
     [string] $Submenu
     [string] $Color
+    [bool]   $CatchAll   # option selectionnee si aucune autre Key ne correspond (defaut $false)
 
     MenuItem([PSCustomObject] $data) {
         $this.Key = $data.key
@@ -11,6 +12,8 @@ class MenuItem {
         $this.Command = if ($data.command) { $data.command } else { "" }
         $this.Submenu = if ($data.submenu) { $data.submenu } else { "" }
         $this.Color = if ($data.color) { $data.color } else { "White" }
+        # Actif uniquement si catchAll vaut explicitement true (bool ou "true") ; absent => $false
+        $this.CatchAll = ($null -ne $data.catchAll) -and ($data.catchAll -eq $true)
     }
 }
 
@@ -71,7 +74,6 @@ class Menu {
 
 
     [void] SetHeader([scriptblock] $block) {
-        Write-Host "setHeader : $block" 
         $this.HeaderBlock = $block
     }
 
@@ -99,6 +101,11 @@ class Menu {
         }
         $width += 4
         $Width = [math]::Max($width, [math]::Max($this.Title.Length + 4, $this.Subtitle.Length + 4))
+        # Garantit que la ligne "  Key.  Label" tient dans le cadre pour des Key longues
+        # (sans effet pour les Key d'1 ou 2 caracteres : largeur historique inchangee)
+        foreach ($option in $this.Options) {
+            $width = [math]::Max($width, $option.Key.Length + $option.Label.Length + 6)
+        }
 
         $bar = "_" * 80
         write-host $bar -ForegroundColor DarkGray
@@ -142,9 +149,16 @@ class Menu {
             $selected = $this.Options | Where-Object { $_.Key -eq $choice }
 
             if ($null -eq $selected) {
-                Write-Host "  Choix invalide" -ForegroundColor Red
-                Start-Sleep 1
-                continue
+                # Option catch-all (premiere declaree gagne) ; sinon comportement historique
+                $catchAllOption = $this.Options | Where-Object { $_.CatchAll } | Select-Object -First 1
+                if ($null -ne $catchAllOption) {
+                    $selected = $catchAllOption
+                }
+                else {
+                    Write-Host "  Choix invalide" -ForegroundColor Red
+                    Start-Sleep 1
+                    continue
+                }
             }
 
             if (-not [string]::IsNullOrEmpty($selected.Instance)) {

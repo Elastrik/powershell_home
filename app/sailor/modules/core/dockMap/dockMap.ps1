@@ -115,7 +115,7 @@ class DockMapRenderer {
             Write-Host "Vous êtes dans un port !" -ForegroundColor Magenta
         }
         else {
-            Write-Host " ║ " -ForegroundColor DarkYellow - NoNewLine
+            Write-Host " ║ " -ForegroundColor DarkYellow -NoNewLine
             Write-Host "Aucun port enregistré."   -ForegroundColor Red
         }
         Write-Host " ╚≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈" -ForegroundColor DarkYellow
@@ -144,14 +144,6 @@ Class DockMenu {
         $menu.options += $options
 
         
-        $options = @{
-            key     = ($optionIndex++).ToString()
-            label   = "Vendre les poissons"
-            command = "bigfish sell"
-            color   = "DarkRed"
-        }
-        $menu.options += $options
-
         $options = @{
             key     = "R"
             label   = "Retour"
