@@ -166,19 +166,17 @@ class Merchant {
             Write-Host "Achat annulé." -ForegroundColor DarkGray
         }
     }
-    [void]  SellItem([string] $itemName, [Bag] $bag, [Wallet] $wallet) {
-        write-host "Selling : $itemName" -ForegroundColor Green
-
+    [bool]  SellItem([string] $itemName, [Bag] $bag, [Wallet] $wallet) {
         $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
-        if ($item -and $item.IsAvailable()) {
-            # write-host "SellItem - Decrementing" -ForegroundColor Green
-            $this.DecrementQuantity($itemName)
-            # write-host "SellItem - qty : $($item.quantity)" -ForegroundColor Green
-            
-            $bag.AddItem($item)
-            $wallet.AddValue(- $item.price)
-            $this.Save()
-        }
+        if (-not ($item -and $item.IsAvailable())) { return $false }
+        if ($wallet.valeur -lt $item.price) { return $false }
+
+        write-host "Selling : $itemName" -ForegroundColor Green
+        $this.DecrementQuantity($itemName)
+        $bag.AddItem($item)
+        $wallet.AddValue(- $item.price)
+        $this.Save()
+        return $true
     }
 
     [void] Save() {
@@ -264,7 +262,8 @@ class Merchant {
 
     [int] GetQuantity([string] $itemName) {
         $item = $this.itemsAvailable | Where-Object { $_.name -eq $itemName }
-        return if ($item) { $item.quantity } else { 0 }
+        if ($item) { return $item.quantity }
+        return 0
     }
     [string] GetJsonMenu() {
 
@@ -346,12 +345,14 @@ class Merchant {
 
         $wallet = [Wallet]::GetInstance()
 
-        if ($merchant.IsAvailable($itemName)) {
-            $merchant.SellItem($itemName, $bag, $wallet)
+        if (-not $merchant.IsAvailable($itemName)) {
+            Write-Host "Désolé, cet article n'est pas disponible." -ForegroundColor Red
+        }
+        elseif ($merchant.SellItem($itemName, $bag, $wallet)) {
             Write-Host " ** Vous avez acheté : $itemName" -ForegroundColor Green
         }
         else {
-            Write-Host "Désolé, cet article n'est pas disponible." -ForegroundColor Red
+            Write-Host "Solde insuffisant." -ForegroundColor Red
         }
     }
 

@@ -556,10 +556,11 @@ class CargoMenu {
         }
 
         $options = @{
-            key     = "Q"
-            label   = "Quitter CARGO"
-            command = "exit"
-            color   = "Gray"
+            key      = "*"
+            label    = "Quitter CARGO (autre touche)"
+            command  = "exit"
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
 
@@ -689,10 +690,11 @@ class CargoMenu {
             $menu.options += $options
         }
         $options = @{
-            key     = "Q"
-            label   = "Menu Principal"
-            command = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color   = "Gray"
+            key      = "*"
+            label    = "Menu Principal (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
         
@@ -721,10 +723,11 @@ class CargoMenu {
             }
         }
         $options = @{
-            key     = "Q"
-            label   = "Retour navigation"
-            command = @("exit", "[CargoRenderer]::RenderSailingMenu()")
-            color   = "Gray"
+            key      = "*"
+            label    = "Retour navigation (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderSailingMenu()")
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
 
@@ -802,10 +805,11 @@ class CargoMenu {
         }
 
         $options = @{
-            key     = "Q"
-            label   = "Menu Principal"
-            command = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color   = "Gray"
+            key      = "*"
+            label    = "Menu Principal (autre touche)"
+            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
         

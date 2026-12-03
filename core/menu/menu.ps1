@@ -146,7 +146,8 @@ class Menu {
             $bar = "_" * 80
             write-host $bar -ForegroundColor DarkGray
             
-            $selected = $this.Options | Where-Object { $_.Key -eq $choice }
+            # Les options sans clé (ex. affichage seul) ne sont jamais sélectionnables
+            $selected = $this.Options | Where-Object { -not [string]::IsNullOrEmpty($_.Key) -and $_.Key -eq $choice } | Select-Object -First 1
 
             if ($null -eq $selected) {
                 # Option catch-all (premiere declaree gagne) ; sinon comportement historique
@@ -178,7 +179,8 @@ class Menu {
             
             $selected.Command | ForEach-Object {
                 $cmd = $_
-      
+                if ([string]::IsNullOrWhiteSpace($cmd)) { return }
+
                 if ($cmd -eq "exit" -or $cmd -eq "back") {
                     $shouldExit = $true
                     write-host "Returning $choice" -ForegroundColor Green
