@@ -577,6 +577,10 @@ class FishRenderer {
         Write-Host "gear             " -ForegroundColor Yellow -NoNewline
         Write-Host "Affiche l'equipement actif" -ForegroundColor Gray
 
+        Write-Host "  nav     " -ForegroundColor Cyan -NoNewline
+        Write-Host "R                " -ForegroundColor Yellow -NoNewline
+        Write-Host "Brise un recif (dossier vide) $($this.ReqLabel('CanBreakReefs'))" -ForegroundColor Gray
+
 
         Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
         Write-Host "net              " -ForegroundColor Yellow -NoNewline
@@ -620,18 +624,6 @@ class BigFishMenu {
     # Positionne l'ecran suivant de la boucle BigFish.Execute
     static [void] Go([string] $screen) {
         $global:sailor_bigfish_screen = $screen
-    }
-
-    # Resout une saisie en sous-dossier du repertoire courant : nom exact puis prefixe unique
-    static [string] ResolveFolder([string] $typed) {
-        if ([string]::IsNullOrWhiteSpace($typed)) { return "" }
-        $typed = $typed.Trim()
-        $dirs = @(Get-ChildItem -Directory -ErrorAction SilentlyContinue)
-        $exact = @($dirs | Where-Object { $_.Name -ieq $typed })
-        if ($exact.Count -ge 1) { return $exact[0].FullName }
-        $prefix = @($dirs | Where-Object { $_.Name.StartsWith($typed, [System.StringComparison]::OrdinalIgnoreCase) })
-        if ($prefix.Count -eq 1) { return $prefix[0].FullName }
-        return ""
     }
 
     static [hashtable] QuitOption() {
@@ -825,17 +817,22 @@ class BigFishMenu {
 
         $optionKey = 1
         $menu.options += @{
-            key     = ".."
+            key     = "B"
             label   = "Demi-tour (..)"
             command = @("Set-Location -LiteralPath '..'", "exit")
             color   = "Blue"
         }
 
+        $detect = [Reef]::CanDetect()
         Get-ChildItem -Directory | ForEach-Object {
             $location = $_.FullName
             if ([DockMap]::isDock($location)) {
                 $label = "$($_.Name) [PORT]"
                 $color = "Green"
+            }
+            elseif ($detect -and [Reef]::IsReef($location)) {
+                $label = "$($_.Name) [RÉCIF]"
+                $color = "DarkCyan"
             }
             else {
                 $label = $_.Name
@@ -863,13 +860,27 @@ class BigFishMenu {
                 $menu.options += [Merchant]::LockedOption('CanSetDock', "Poser un quai d'appoint", 'S')
             }
         }
+        if ($detect) {
+            $nbReefs = [Reef]::Count((Get-Location).Path)
+            if ($nbReefs -gt 0) {
+                $menu.options += @{
+                    key     = "R"
+                    label   = "Briser un récif ($nbReefs)"
+                    command = @("Reef", "exit")
+                    color   = "DarkCyan"
+                }
+            }
+        }
+        else {
+            $menu.options += [Merchant]::LockedOption('CanBreakReefs', 'Briser un récif', 'R')
+        }
         foreach ($o in [BigFishMenu]::PortOptions()) { $menu.options += $o }
 
         $menu.options += @{
             key      = "*"
-            label    = "Poser l'ancre (Entrée) / nom de dossier"
+            label    = "Poser l'ancre (autre touche)"
             catchAll = $true
-            command  = @("[BigFishMenu]::Go('anchor')", "exit")
+            command  = @("[BigFishMenu]::Go('fishing')", "exit")
             color    = "DarkYellow"
         }
         $menu.options += [BigFishMenu]::QuitOption()
@@ -991,17 +1002,6 @@ class BigFish {
                     if ($global:sailor_bigfish_screen -eq 'quit') {
                         # fixe par l'option Quitter du menu ; 'q' seul n'quitte plus
                         continue
-                    }
-                    elseif ($screen -eq 'sailing' -and $global:sailor_bigfish_screen -eq 'anchor') {
-                        # catch-all de Navigation : nom/prefixe de dossier => on avance, sinon ancre
-                        [BigFishMenu]::Go('sailing')
-                        $dir = [BigFishMenu]::ResolveFolder([string]$choice)
-                        if ($dir) {
-                            Set-Location -LiteralPath $dir
-                        }
-                        else {
-                            [BigFishMenu]::Go('fishing')
-                        }
                     }
                 }
                 $global:sailor_bigfish_screen = $null

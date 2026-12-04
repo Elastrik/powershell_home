@@ -99,6 +99,26 @@ $fleet_class = Join-Path $global:sailor_fleet_path "fleet.ps1"
 $global:sailor_fleet = $null
 $global:sailor_fleet_notified = $false
 
+# reef / Briseroc (apres bag, wallet, dockMap, fleet)
+$reef_class = Join-Path $global:sailor_reef_path "reef.ps1"
+. $reef_class
+
+function Reef {
+    if (-not [Reef]::CanDetect()) {
+        Write-Host "Il vous faut un Briseroc (marchand)." -ForegroundColor Red
+        return
+    }
+    if ([Reef]::Count((Get-Location).Path) -eq 0) {
+        Write-Host "Aucun récif ici." -ForegroundColor DarkGray
+        Start-Sleep -Milliseconds 800
+        return
+    }
+    # boucle : on peut briser plusieurs recifs a la suite
+    do {
+        $choice = [Menu]::new([ReefMenu]::Menu()).Show()
+    } while ($choice -match '^\d+$' -and [Reef]::Count((Get-Location).Path) -gt 0)
+}
+
 function setDock {
   
     if (-not [Bag]::GetInstance().CanSetDock()) {

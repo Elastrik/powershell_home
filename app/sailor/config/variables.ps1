@@ -9,6 +9,7 @@ $global:sailor_dock_path       = Join-Path $global:sailor_modules "core/dockMap"
 $global:sailor_db_module_path  = Join-Path $global:sailor_modules "core/sailordb"
 $global:sailor_settings_path   = Join-Path $global:sailor_modules "core/settings"
 $global:sailor_fleet_path      = Join-Path $global:sailor_modules "core/fleet"
+$global:sailor_reef_path       = Join-Path $global:sailor_modules "core/reef"
 
 
 #app
@@ -35,11 +36,14 @@ $global:sailor_shortcut_treasure_chance = 5     # chance de tresor de base (%)
 $global:sailor_shortcut_max_shortcuts   = 10    # nombre max de shortcuts de base
 $global:sailor_shortcut_milestones      = @{ 10 = 25; 50 = 25; 100 = 25 }  # ouvertures cumulees -> bonus
 
+# reef (Briseroc) : constantes de jeu
+$global:sailor_reef_reward = 50   # prime par recif brise
+
 # settings : valeurs par defaut des parametres
 $global:sailor_setting_fleet_tick_minutes    = 5   # intervalle du tick de la flotte (min)
 $global:sailor_setting_fleet_max_gb_per_trip = 5   # volume max par voyage (Go)
 
-# etat de l'ecran courant du menu bigfish (fishing | sailing | anchor | type | quit)
+# etat de l'ecran courant du menu bigfish (fishing | sailing | type | quit)
 $global:sailor_bigfish_screen = $null
 
 
