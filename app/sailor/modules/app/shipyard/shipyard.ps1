@@ -226,6 +226,23 @@ class ShipyardMenu {
         return @{ key = $key; label = $label; command = 'exit'; color = $color }
     }
 
+    # Option "toute autre touche" (catchAll) : remplace Q pour quitter / revenir.
+    static [hashtable] Back([string] $label) {
+        return @{ key = '*'; label = $label; command = 'exit'; color = 'Gray'; catchAll = $true }
+    }
+
+    # Ligne "Libelle : valeur" avec le libelle colore.
+    static [void] Field([string] $label, [string] $value, [string] $valueColor) {
+        Write-Host " $label" -NoNewline -ForegroundColor Cyan
+        Write-Host ' : ' -NoNewline -ForegroundColor DarkGray
+        Write-Host $value -ForegroundColor $valueColor
+    }
+
+    static [string] Short([string] $s, [int] $max) {
+        if ($s.Length -le $max) { return $s }
+        return $s.Substring(0, $max - 1) + '…'
+    }
+
     static [string] Devise() { return [string][Wallet]::GetInstance().devise }
 
     static [string] Money([object] $v) { return ('{0:N0}{1}' -f [long]$v, [ShipyardMenu]::Devise()) }
@@ -249,7 +266,7 @@ class ShipyardMenu {
         $opts.Add([ShipyardMenu]::Opt('T', 'Avancer d''une étape', 'White'))
         $opts.Add([ShipyardMenu]::Opt('S', 'Automatisation', 'White'))
         $opts.Add([ShipyardMenu]::Opt('?', 'Aide', 'Cyan'))
-        $opts.Add([ShipyardMenu]::Opt('Q', 'Quitter', 'Gray'))
+        $opts.Add([ShipyardMenu]::Back('Quitter (autre touche)'))
         $menu = @{ title = '~~ CHANTIER ~~'; subtitle = 'Flotte'; color = 'Cyan'; options = $opts.ToArray() }
         return ($menu | ConvertTo-Json -Depth 5)
     }
@@ -293,11 +310,12 @@ class ShipyardMenu {
             $opts.Add([ShipyardMenu]::Opt('R', 'Rappeler', 'White'))
             if ([string]$boat.state -eq 'error') { $opts.Add([ShipyardMenu]::Opt('L', 'Relancer', 'Yellow')) }
             $opts.Add([ShipyardMenu]::Opt('E', 'Encaisser', 'Yellow'))
+            $opts.Add([ShipyardMenu]::Opt('J', 'Journal', 'Cyan'))
             $opts.Add([ShipyardMenu]::Opt('U', 'Améliorer', 'White'))
             $opts.Add([ShipyardMenu]::Opt('N', 'Renommer', 'White'))
             $opts.Add([ShipyardMenu]::Opt('V', 'Vendre', 'Red'))
         }
-        $opts.Add([ShipyardMenu]::Opt('Q', 'Retour', 'Gray'))
+        $opts.Add([ShipyardMenu]::Back('Retour (autre touche)'))
         $title = '~~ BATEAU ~~'
         if ($null -ne $boat) { $title = "~~ $($boat.name) ~~" }
         $menu = @{ title = $title; subtitle = 'Détail'; color = 'Cyan'; options = $opts.ToArray() }
@@ -309,36 +327,90 @@ class ShipyardMenu {
         $b = $fleet.GetBoat($id)
         if ($null -eq $b) { Write-Host ' Bateau introuvable' -ForegroundColor Red; return }
         Write-Host (" {0} ({1}) niveau {2} · capacité {3} · vitesse {4}" -f $b.name, $b.type, $b.level, $b.capacity, $b.speed) -ForegroundColor Cyan
-        Write-Host " Port : $($b.home_port)"
-        Write-Host " Position : $($b.location)"
+        [ShipyardMenu]::Field('Port', [string]$b.home_port, 'White')
+        [ShipyardMenu]::Field('Position', [string]$b.location, 'White')
         $state = [string][Fleet]::StateLabels[[string]$b.state]
-        if ([string]$b.state -eq 'error') { Write-Host " État : $state — $($b.last_error)" -ForegroundColor Red }
-        else { Write-Host " État : $state" }
+        if ([string]$b.state -eq 'error') { [ShipyardMenu]::Field('État', "$state — $($b.last_error)", 'Red') }
+        else {
+            $stColor = 'Yellow'
+            if ([string]$b.state -eq 'working') { $stColor = 'Green' }
+            elseif ([string]$b.state -eq 'idle') { $stColor = 'DarkGray' }
+            [ShipyardMenu]::Field('État', $state, $stColor)
+        }
         $site = $fleet.GetActiveSite($id)
-        if ($null -eq $site) { Write-Host ' Chantier : —' }
+        if ($null -eq $site) { [ShipyardMenu]::Field('Chantier', '—', 'DarkGray') }
         else {
             $lbl = [string]$site.path
             if (-not [string]::IsNullOrEmpty([string]$site.target_path)) { $lbl += " → $($site.target_path)" }
             $voy = "$($site.trips_done)/∞"
             if ([string]$site.stop_mode -eq 'trips') { $voy = "$($site.trips_done)/$($site.trips_planned)" }
-            Write-Host " Chantier : $lbl (voyages $voy)"
+            [ShipyardMenu]::Field('Chantier', "$lbl (voyages $voy)", 'White')
         }
-        Write-Host (" Cale : {0} ({1} fichier(s))" -f [ShipyardMenu]::Money($b.hold_value), $b.hold_files)
-        Write-Host ' Journal (10 dernières lignes) :' -ForegroundColor DarkGray
-        $rows = @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_log WHERE boat_id = @b ORDER BY id DESC LIMIT 10', @{ b = $id }))
+        [ShipyardMenu]::Field('Cale', ("{0} ({1} fichier(s))" -f [ShipyardMenu]::Money($b.hold_value), $b.hold_files), 'Yellow')
+        Write-Host ''
+    }
+
+    # ----- journal d'un bateau -----
+    static [string] GetBoatLogJson([int] $id) {
+        $title = '~~ JOURNAL ~~'
+        $b = [Fleet]::GetInstance().GetBoat($id)
+        if ($null -ne $b) { $title = "~~ JOURNAL : $($b.name) ~~" }
+        $menu = @{ title = $title; subtitle = '20 dernières entrées'; color = 'Cyan'; options = @([ShipyardMenu]::Back('Retour (autre touche)')) }
+        return ($menu | ConvertTo-Json -Depth 5)
+    }
+
+    static [void] RenderBoatLog([int] $id) {
+        $rows = @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_log WHERE boat_id = @b ORDER BY id DESC LIMIT 20', @{ b = $id }))
+        if ($rows.Count -eq 0) { Write-Host ' Aucune entrée' -ForegroundColor DarkGray }
+        $labels = @{ recycled = 'recyclé'; moved = 'déplacé'; skipped = 'ignoré'; failed = 'échec' }
+        $colors = @{ recycled = 'Green'; moved = 'Cyan'; skipped = 'Yellow'; failed = 'Red' }
+        $lastDay = ''
         foreach ($r in $rows) {
             $l = [Fleet]::ToHash($r)
-            $txt = "  $($l.at) $($l.action) $($l.source)"
-            if (-not [string]::IsNullOrEmpty([string]$l.destination)) { $txt += " -> $($l.destination)" }
-            if (-not [string]::IsNullOrEmpty([string]$l.reason)) { $txt += " ($($l.reason))" }
-            Write-Host $txt -ForegroundColor DarkGray
+            $dt = [datetime]::MinValue
+            $time = '--:--'
+            $day = ''
+            if ([datetime]::TryParse([string]$l.at, [ref]$dt)) {
+                $dt = $dt.ToLocalTime()
+                $time = $dt.ToString('HH:mm')
+                $day = $dt.ToString('dd/MM')
+            }
+            if ($day -ne $lastDay) {
+                Write-Host " ── $day ──" -ForegroundColor DarkGray
+                $lastDay = $day
+            }
+            $action = [string]$l.action
+            $label = $action
+            if ($labels.ContainsKey($action)) { $label = $labels[$action] }
+            $color = 'White'
+            if ($colors.ContainsKey($action)) { $color = $colors[$action] }
+            $name = [ShipyardMenu]::Short((Split-Path -Leaf ([string]$l.source)), 40)
+            Write-Host "  $time " -NoNewline -ForegroundColor DarkGray
+            Write-Host ('{0,-8}' -f $label) -NoNewline -ForegroundColor $color
+            Write-Host $name -NoNewline
+            if (-not [string]::IsNullOrEmpty([string]$l.destination)) {
+                Write-Host (' → ' + (Split-Path -Leaf ([string]$l.destination))) -NoNewline -ForegroundColor DarkGray
+            }
+            if (-not [string]::IsNullOrEmpty([string]$l.reason)) {
+                Write-Host " ($($l.reason))" -NoNewline -ForegroundColor DarkGray
+            }
+            if ($null -ne $l.value -and [long]$l.value -gt 0) {
+                Write-Host ('  +' + [ShipyardMenu]::Money($l.value)) -NoNewline -ForegroundColor Yellow
+            }
+            Write-Host ''
         }
         Write-Host ''
     }
 
+    static [void] ShowBoatLog([int] $id) {
+        $menu = [Menu]::New([ShipyardMenu]::GetBoatLogJson($id))
+        $menu.SetHeader({ [ShipyardMenu]::RenderBoatLog($id) }.GetNewClosure())
+        $menu.Show() | Out-Null
+    }
+
     # ----- evenements -----
     static [string] GetEventsJson() {
-        $menu = @{ title = '~~ ÉVÉNEMENTS ~~'; subtitle = 'Non lus d''abord (30 max)'; color = 'Cyan'; options = @([ShipyardMenu]::Opt('Q', 'Retour', 'Gray')) }
+        $menu = @{ title = '~~ ÉVÉNEMENTS ~~'; subtitle = 'Non lus d''abord (30 max)'; color = 'Cyan'; options = @([ShipyardMenu]::Back('Retour (autre touche)')) }
         return ($menu | ConvertTo-Json -Depth 5)
     }
 
@@ -366,16 +438,19 @@ class ShipyardMenu {
 
     # ----- boucles -----
     [void] Run() {
-        $choice = ''
-        while ($choice -ne 'Q') {
+        $running = $true
+        while ($running) {
             $menu = [Menu]::New([ShipyardMenu]::GetMainJson())
             $menu.SetHeader({ [ShipyardMenu]::RenderMainHeader() })
             $choice = ([string]$menu.Show()).Trim().ToUpper()
+            # Touche non prévue (catchAll) : on quitte.
+            if ($choice -notin @('A', 'E', 'C', 'T', 'S', '?') -and $choice -notmatch '^\d+$') { $running = $false; continue }
             try {
                 if ($choice -match '^\d+$') {
                     $boats = @([Fleet]::GetInstance().GetBoats())
                     $idx = [int]$choice - 1
                     if ($idx -ge 0 -and $idx -lt $boats.Count) { $this.ShowBoat([int]$boats[$idx].id) }
+                    else { $running = $false }
                 }
                 elseif ($choice -eq 'A') { $this.Buy() }
                 elseif ($choice -eq 'E') { [ShipyardMenu]::ShowEvents() }
@@ -405,12 +480,13 @@ class ShipyardMenu {
         Write-Host ' Menu principal :' -ForegroundColor Cyan
         Write-Host '   <numero> Detail d''un bateau   A Acheter un bateau   E Evenements'
         Write-Host '   C Tout encaisser   T Avancer d''une etape (tick manuel)   S Automatisation (tache planifiee)'
-        Write-Host '   Q Quitter'
+        Write-Host '   Toute autre touche (ou Entree) : quitter'
         Write-Host ''
         Write-Host ' Detail d''un bateau :' -ForegroundColor Cyan
         Write-Host '   P Poser un chantier : modes empty ou trips, simulation, dossiers refuses, etiquette EN_CHANTIER_<nom>'
-        Write-Host '   R Rappeler   L Relancer (si erreur)   E Encaisser'
-        Write-Host '   U Ameliorer (500 x niveau, max 10)   N Renommer   V Vendre (moitie du prix)   Q Retour'
+        Write-Host '   R Rappeler   L Relancer (si erreur)   E Encaisser   J Journal (20 dernieres entrees)'
+        Write-Host '   U Ameliorer (500 x niveau, max 10)   N Renommer   V Vendre (moitie du prix)'
+        Write-Host '   Toute autre touche (ou Entree) : retour'
         Write-Host ''
         [ShipyardMenu]::Pause()
     }
@@ -419,14 +495,17 @@ class ShipyardMenu {
 
     [void] ShowBoat([int] $id) {
         $fleet = [Fleet]::GetInstance()
-        $choice = ''
-        while ($choice -ne 'Q') {
+        $running = $true
+        while ($running) {
             if ($null -eq $fleet.GetBoat($id)) { return }
             $menu = [Menu]::New([ShipyardMenu]::GetBoatJson($id))
             $menu.SetHeader({ [ShipyardMenu]::RenderBoatHeader($id) }.GetNewClosure())
             $choice = ([string]$menu.Show()).Trim().ToUpper()
+            # Touche non prévue (catchAll) : retour.
+            if ($choice -notin @('P', 'R', 'L', 'E', 'J', 'U', 'N', 'V')) { $running = $false; continue }
             try {
                 switch ($choice) {
+                    'J' { [ShipyardMenu]::ShowBoatLog($id) }
                     'P' { $this.PlaceSite($id) }
                     'R' { $fleet.Recall($id); Write-Host 'Bateau rappelé' -ForegroundColor Green; [ShipyardMenu]::Pause() }
                     'L' { $fleet.Restart($id); Write-Host 'Bateau relancé' -ForegroundColor Green; [ShipyardMenu]::Pause() }
@@ -578,16 +657,17 @@ class SettingsMenu {
             $opts.Add([ShipyardMenu]::Opt([string]$i, "$($d.Label) : $([SailorSettings]::Get($d.Name))", 'White'))
         }
         $opts.Add([ShipyardMenu]::Opt('?', 'Aide', 'Cyan'))
-        $opts.Add([ShipyardMenu]::Opt('Q', 'Retour', 'Gray'))
+        $opts.Add([ShipyardMenu]::Back('Retour (autre touche)'))
         $menu = @{ title = '~~ PARAMÈTRES ~~'; subtitle = 'Choisir un paramètre à modifier'; color = 'Cyan'; options = $opts.ToArray() }
         return ($menu | ConvertTo-Json -Depth 5)
     }
 
     static [void] Show() {
-        $choice = ''
-        while ($choice -ne 'Q') {
+        $running = $true
+        while ($running) {
             $menu = [Menu]::New([SettingsMenu]::GetJson())
             $choice = ([string]$menu.Show()).Trim().ToUpper()
+            if ($choice -ne '?' -and $choice -notmatch '^\d+$') { $running = $false; continue }
             if ($choice -match '^\d+$') {
                 $defs = @([SailorSettings]::Definitions())
                 $idx = [int]$choice - 1
@@ -613,7 +693,7 @@ class SettingsMenu {
         Write-Host ' AIDE PARAMETRES' -ForegroundColor Cyan
         Write-Host ' Intervalle de tick : 1 a 1440 minutes (defaut 5), repercute sur la tache planifiee.'
         Write-Host ' Go max par voyage  : 1 a 100 (defaut 5) ; le premier fichier est toujours pris.'
-        Write-Host ' Taper le numero du parametre pour le modifier. Q pour revenir.'
+        Write-Host ' Taper le numero du parametre pour le modifier. Toute autre touche (ou Entree) pour revenir.'
         Write-Host ''
         [ShipyardMenu]::Pause()
     }
