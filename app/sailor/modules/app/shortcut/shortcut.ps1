@@ -290,8 +290,21 @@ class Shortcut {
             $menu.options += @{ key = "D"; label = "Supprimer un shortcut"; command = "exit"; color = "Red" }
         }
         $menu.options += @{ key = "S"; label = "Boutique"; command = "exit"; color = "DarkYellow" }
+        $menu.options += @{ key = "?"; label = "Aide"; command = "exit"; color = "Cyan" }
         $menu.options += @{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray" }
         return $menu | ConvertTo-Json -Depth 5
+    }
+
+    [void] ShowHelp() {
+        Write-Host ""
+        Write-Host "~~ AIDE SHORTCUT ~~" -ForegroundColor Cyan
+        Write-Host "Principe : dossiers favoris ouverts par numero (Explorateur, ou terminal si debloque)."
+        Write-Host "Chaque ouverture rapporte un gain (plafonne par jour), avec une chance de tresor."
+        Write-Host "Touches : <numero> ouvre le dossier, T bascule Explorateur/Terminal, D supprime, S boutique, Q quitte."
+        Write-Host "Toute autre touche (ou Entree) quitte le menu."
+        Write-Host "Commandes : shortcut <chemin>|.   shortcut <n>   ls   rm <n>   label <n> <nom>   shop"
+        Write-Host ""
+        Read-Host 'Entree pour continuer' | Out-Null
     }
 
     [string] GetDeleteMenuJson() {
@@ -355,7 +368,10 @@ class Shortcut {
             elseif ($choice -eq "D") {
                 $this.ShowDeleteMenu()
             }
-            elseif ($choice -ne "Q" -and $choice -ne "T" -and $choice -ne "D") {
+            elseif ($choice -eq "?") {
+                $this.ShowHelp()
+            }
+            elseif ($choice -ne "Q" -and $choice -ne "T" -and $choice -ne "D" -and $choice -ne "?") {
                 $choice = "Q"
             }
         }

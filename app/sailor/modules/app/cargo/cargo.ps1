@@ -92,6 +92,11 @@ Class Cargo {
     }
 
     [void] LoadMatching([string] $pattern) {
+        $site = [Fleet]::IsSite((Get-Location).Path)
+        if ($site) {
+            Write-Host "Dossier en chantier (bateau $site)" -ForegroundColor Red
+            return
+        }
         if (-not [Bag]::GetInstance().HasFlag('CanBulkLoad')) {
             Write-Host "[Cargo] Grue de chargement requise (CanBulkLoad)" -ForegroundColor Red
         }
@@ -112,6 +117,11 @@ Class Cargo {
     }
 
     [void] Load([string] $param) {
+        $site = [Fleet]::IsSite((Get-Location).Path)
+        if ($site) {
+            Write-Host "Dossier en chantier (bateau $site)" -ForegroundColor Red
+            return
+        }
         if (-not $param) {
             write-host "[Cargo].Load() - no parameter"  
         }
@@ -445,15 +455,6 @@ Class CargoShip {
         return $count
     }
 
-    # nombre de segments entre deux chemins via l'ancetre commun (montees + descentes)
-    static [int] PathDistance([string] $from, [string] $to) {
-        $a = @($from -split '[\\/]' | Where-Object { $_ })
-        $b = @($to -split '[\\/]' | Where-Object { $_ })
-        $common = 0
-        while ($common -lt $a.Count -and $common -lt $b.Count -and $a[$common] -eq $b[$common]) { $common++ }
-        return ($a.Count - $common) + ($b.Count - $common)
-    }
-
     [void] SailToDock([string] $dest) {
         if (Test-Path -LiteralPath $dest) {
             $full = (Resolve-Path -LiteralPath $dest).Path
@@ -461,7 +462,7 @@ Class CargoShip {
                 Write-host "[Cargoship] SailToDock() - not a dock : $dest"
                 return
             }
-            $segments = [CargoShip]::PathDistance((Get-Location).Path, $full)
+            $segments = [DockMap]::PathDistance((Get-Location).Path, $full)
             foreach ($p in $this.payload) { $p.route += $segments }
             Set-Location -LiteralPath $dest
         }
@@ -527,7 +528,7 @@ Class CargoShip {
 
     [void] Sail([String] $location) {
         if (Test-Path -LiteralPath $location) {
-            $segments = [CargoShip]::PathDistance((Get-Location).Path, (Resolve-Path -LiteralPath $location).Path)
+            $segments = [DockMap]::PathDistance((Get-Location).Path, (Resolve-Path -LiteralPath $location).Path)
             if ($segments -gt 0) {
                 foreach ($p in $this.payload) { $p.route += $segments }
             }
@@ -560,6 +561,16 @@ Class CargoShip {
 # 
 
 class CargoMenu {
+
+    # dossier courant ; prefixe EN_CHANTIER_ devant le nom du dossier s'il est en chantier (affichage seul)
+    static [string] LocationLabel() {
+        $here = (Get-Location).Path
+        if (-not [Fleet]::IsSite($here)) { return $here }
+        $parent = Split-Path $here -Parent
+        $label = 'EN_CHANTIER_' + (Split-Path $here -Leaf)
+        if ($parent) { return Join-Path $parent $label }
+        return $label
+    }
 
     static [String] GetMainMenu() {
 
@@ -607,6 +618,14 @@ class CargoMenu {
         }
 
         $options = @{
+            key     = "?"
+            label   = "Aide"
+            command = @("exit", "[CargoMenu]::ShowHelp()", "[CargoRenderer]::RenderMainMenu()")
+            color   = "Cyan"
+        }
+        $menu.options += $options
+
+        $options = @{
             key      = "*"
             label    = "Quitter CARGO (autre touche)"
             command  = "exit"
@@ -616,15 +635,25 @@ class CargoMenu {
         $menu.options += $options
 
 
-        
+
         return $menu | ConvertTo-Json -Depth 5
+    }
+
+    static [void] ShowHelp() {
+        Write-Host ""
+        Write-Host "~~ AIDE CARGO ~~" -ForegroundColor Cyan
+        Write-Host "Principe : charger des fichiers (colis), naviguer vers un autre dossier, puis decharger."
+        Write-Host "Le fichier est deplace dans le dossier courant et paye selon la distance."
+        Write-Host "Touches : N naviguer, C charger, L manifeste, D decharger (si la cale n'est pas vide)."
+        [CargoRenderer]::RenderHelp()
+        Read-Host 'Entree pour continuer' | Out-Null
     }
     static [String] GetSailingMenu() {
         $cargo = [Cargo]::GetInstance()
 
         $menu = @{
             title    = "~~ CARGO MENU NAVIGATION ~~ "
-            subtitle = "Emplacement : $((Get-Location).Path)"
+            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
             color    = "DarkGray"
             options  = @()
         }
@@ -757,7 +786,7 @@ class CargoMenu {
 
         $menu = @{
             title    = "~~ CARGO BOUSSOLE - PORTS ~~ "
-            subtitle = "Emplacement : $((Get-Location).Path)"
+            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
             color    = "DarkGray"
             options  = @()
         }
@@ -792,7 +821,7 @@ class CargoMenu {
 
         $menu = @{
             title    = "~~ CARGO MENU DE CHARGEMENT ~~ "
-            subtitle = "Emplacement : $((Get-Location).Path)"
+            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
             color    = "DarkRed"
             options  = @()
         }
