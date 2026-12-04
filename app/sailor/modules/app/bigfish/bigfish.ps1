@@ -456,8 +456,10 @@ class FishRenderer {
             Write-Host $logo[$i] -ForegroundColor $colors[$i]
         }
 
-      
-     
+        $here = (Get-Location).Path
+        if ([Fleet]::IsSite($here)) {
+            Write-Host "  EN_CHANTIER_$(Split-Path $here -Leaf)" -ForegroundColor Red
+        }
     }
     [void] RenderScan([System.Collections.Generic.List[FishFile]] $scan, [BigFish] $bf) {
         
@@ -751,8 +753,20 @@ class BigFishMenu {
             color   = "Blue"
         }
         foreach ($o in [BigFishMenu]::PortOptions()) { $menu.options += $o }
+        $menu.options += @{key='?'; label='Aide'; command=@("[BigFishMenu]::ShowHelp()","exit"); color='Cyan'}
         $menu.options += [BigFishMenu]::QuitOption($true)
         return $menu | ConvertTo-Json -Depth 5
+    }
+
+    static [void] ShowHelp() {
+        Write-Host ""
+        Write-Host "~~ AIDE BIGFISH ~~" -ForegroundColor Cyan
+        Write-Host "Principe : remplir le filet supprime les fichiers du dossier (corbeille) et les transforme en poissons."
+        Write-Host "Lever l'ancre permet de changer de dossier. Les options verrouillees s'achetent chez le marchand."
+        Write-Host "Vente et marchand ne sont possibles qu'a un port (setDock). Un dossier en chantier est refuse."
+        $bf = [BigFish]::GetInstance()
+        $bf.Renderer.RenderHelp($bf)
+        Read-Host 'Entree pour continuer' | Out-Null
     }
 
     static [string] FishByTypeMenu() {
@@ -996,6 +1010,11 @@ class BigFish {
     }
 
     [void] Fish([string] $param) {
+        $site = [Fleet]::IsSite((Get-Location).Path)
+        if ($site) {
+            Write-Host "Dossier en chantier (bateau $site)" -ForegroundColor Red
+            return
+        }
         if (-not $param) {
             $this.Fisher.Fish() | Out-Null
         }
@@ -1013,6 +1032,11 @@ class BigFish {
         $this.Renderer.RenderNet($this)
     }
     [void] DeepFish([string] $param) {
+        $site = [Fleet]::IsSite((Get-Location).Path)
+        if ($site) {
+            Write-Host "Dossier en chantier (bateau $site)" -ForegroundColor Red
+            return
+        }
         if (-not $this.Require('CanGoDeep', 'Pêche en profondeur')) { return }
         # arg vide/numérique : pêche profonde ; sinon type de poisson
         if ([string]::IsNullOrWhiteSpace($param) -or $param -match '^\d+$') {

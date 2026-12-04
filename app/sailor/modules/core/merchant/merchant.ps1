@@ -257,6 +257,12 @@ class Merchant {
             color   = "White"
         }
         $menu.options += @{
+            key     = "?"
+            label   = "Aide"
+            command = "exit"
+            color   = "Cyan"
+        }
+        $menu.options += @{
             key      = "*"
             label    = "Au revoir ! (autre touche)"
             catchAll = $true
@@ -264,6 +270,17 @@ class Merchant {
             color    = "Gray"
         }
         return $menu | ConvertTo-Json -Depth 5
+    }
+
+    static [void] ShowHelp() {
+        Write-Host ""
+        Write-Host "~~ AIDE MARCHAND ~~" -ForegroundColor Cyan
+        Write-Host "Principe : on achete des equipements et ameliorations pour les apps sailor."
+        Write-Host "Les numeros sont les rayons (0 = tout). On inspecte un article puis on l'achete ; un article grise est trop cher."
+        Write-Host "Toute autre touche fait sortir du marchand."
+        Write-Host "Commandes : Merchant [-App <rayon>]   shortcut shop"
+        Write-Host ""
+        Read-Host 'Entree pour continuer' | Out-Null
     }
 
     [string] GetJsonMenu() {

@@ -90,6 +90,15 @@ class DockMap {
         return $best
     }
 
+    # nombre de segments entre deux chemins via l'ancetre commun (montees + descentes)
+    static [int] PathDistance([string] $from, [string] $to) {
+        $a = @($from -split '[\\/]' | Where-Object { $_ })
+        $b = @($to -split '[\\/]' | Where-Object { $_ })
+        $common = 0
+        while ($common -lt $a.Count -and $common -lt $b.Count -and $a[$common] -eq $b[$common]) { $common++ }
+        return ($a.Count - $common) + ($b.Count - $common)
+    }
+
 }
 
 class DockMapRenderer {

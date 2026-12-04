@@ -26,6 +26,8 @@ core/
 ├── menu/              # core.ps1, menu.ps1 (classes Menu/MenuItem), config/
 ├── welcome/           # core.ps1, welcome.ps1 (classe Welcome), config/
 ├── database/          # core.ps1, dbmanager.ps1 (classe DataBaseManager), config/
+├── scheduler/         # core.ps1, scheduler.ps1 (JobSchedule/SchedulerStore/SchedulerTask), schedulermenu.ps1,
+│                      # runner.ps1 + jobrun.ps1 (scripts autonomes, tâche Windows) — dépend de database et menu
 └── profile/
     ├── apploader.ps1  # pilote le chargement : common -> Core (core.txt) -> App (app.txt) -> profil
     └── common/config/ # variables/functions/alias chargés avant tout Core/App
@@ -40,9 +42,9 @@ Chaque module Core suit : `core.ps1` → `config/variables.ps1` → classe(s) m�
 app/
 ├── sailor/            # app.ps1, config/, modules/
 │   └── modules/
-│       ├── core/      # bag, dockMap, merchant, wallet — coeur interne de sailor
+│       ├── core/      # bag, dockMap, merchant, wallet, settings, fleet — coeur interne de sailor
 │       │              # sailordb : base SQLite unique (migrations/, seed/) → persistent/database/sailor.sqlite
-│       └── app/       # bigfish, cargo, shortcut — sous-applications de sailor
+│       └── app/       # bigfish, cargo, shortcut, shipyard (flotte autonome + fleet_tick.ps1, job scheduler) — sous-applications de sailor
 └── llm/               # app.ps1, config/, modules/core/LlmCore.ps1
 ```
 
