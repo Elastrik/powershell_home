@@ -644,7 +644,7 @@ class CargoMenu {
         Write-Host "~~ AIDE CARGO ~~" -ForegroundColor Cyan
         Write-Host "Principe : charger des fichiers (colis), naviguer vers un autre dossier, puis decharger."
         Write-Host "Le fichier est deplace dans le dossier courant et paye selon la distance."
-        Write-Host "Touches : N naviguer, C charger, L manifeste, D decharger (si la cale n'est pas vide)."
+        Write-Host "Touches : N naviguer, C charger, R briser un récif, L manifeste, D decharger (si la cale n'est pas vide)."
         [CargoRenderer]::RenderHelp()
         Read-Host 'Entree pour continuer' | Out-Null
     }
@@ -694,12 +694,17 @@ class CargoMenu {
         $menu.options += $options
 
         
+        $detect = [Reef]::CanDetect()
         Get-ChildItem -Directory | ForEach-Object {
 
             $location = $_.FullName
             if ([DockMap]::isDock($location)) {
                 $label = "$($_.Name) [PORT]"
                 $color = "Green"
+            }
+            elseif ($detect -and [Reef]::IsReef($location)) {
+                $label = "$($_.Name) [RÉCIF]"
+                $color = "DarkCyan"
             }
             else {
                 $label = $_.Name
@@ -743,6 +748,20 @@ class CargoMenu {
             }
         }
 
+        if ($detect) {
+            $nbReefs = [Reef]::Count((Get-Location).Path)
+            if ($nbReefs -gt 0) {
+                $menu.options += @{
+                    key     = "R"
+                    label   = "Briser un récif ($nbReefs)"
+                    command = @("exit", "Reef", "[CargoRenderer]::RenderSailingMenu()")
+                    color   = "DarkCyan"
+                }
+            }
+        }
+        else {
+            $menu.options += [Merchant]::LockedOption('CanBreakReefs', 'Briser un récif', 'R')
+        }
 
         $options = @{
             key     = "C"
