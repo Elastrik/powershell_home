@@ -1,0 +1,4 @@
+{
+  "label": "Gestion des apps",
+  "requires": ["menu"]
+}

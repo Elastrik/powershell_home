@@ -71,28 +71,34 @@ class Reef {
 
 class ReefMenu {
 
-    static [string] Menu() {
-        $cwd = (Get-Location).Path
+    # une option numerotee par recif, dans l'ordre de la liste recue
+    static [string] Menu([System.IO.DirectoryInfo[]] $reefs) {
         $devise = [Wallet]::GetInstance().devise
         $options = @()
         $i = 1
-        foreach ($d in [Reef]::List($cwd)) {
-            $safe = $d.FullName.Replace("'", "''")
+        foreach ($d in $reefs) {
             $options += @{
                 key     = "$i"
                 label   = "$($d.Name)  (+$($global:sailor_reef_reward)$devise)"
-                command = "[Reef]::Break('$safe') | Out-Null"
+                command = "exit"
                 color   = "DarkCyan"
             }
             $i++
         }
-        $options += @{ key = "*"; label = "Retour navigation (autre touche)"; catchAll = $true; command = "back"; color = "Gray" }
-        $menu = @{
-            title    = "~~ BRISEROC - Récifs ~~"
-            subtitle = $cwd
-            color    = "DarkCyan"
-            options  = $options
+        $options += [SailorScreen]::Back('Retour navigation')
+        return [SailorScreen]::Json("~~ BRISEROC - Récifs ~~", (Get-Location).Path, "DarkCyan", $options, @())
+    }
+
+    # boucle : liste relue apres chaque destruction ; ferme quand il ne reste aucun recif
+    static [void] Run() {
+        while ($true) {
+            $reefs = @([Reef]::List((Get-Location).Path))
+            if ($reefs.Count -eq 0) { return }
+            $menu = [Menu]::new([ReefMenu]::Menu($reefs))
+            $choice = ([string]$menu.Show()).Trim()
+            if ([SailorScreen]::BadNumber($menu, $choice)) { continue }
+            if ($choice -notmatch '^\d+$') { return }
+            [void][Reef]::Break($reefs[[int]$choice - 1].FullName)
         }
-        return $menu | ConvertTo-Json -Depth 5
     }
 }

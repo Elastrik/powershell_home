@@ -18,8 +18,15 @@ else {
 # the db Manager
 $database_manager = join-path $global:powershell_core "database/dbmanager.ps1"
 . $database_manager
+# base des classes *Db (apres dbmanager)
+. (join-path $global:powershell_core "database/sqlitestore.ps1")
 
-
+# dependance core -> core (menu)
+if (-not ('Menu' -as [type])) {
+    Write-Warning "core database : core menu requis (a placer apres menu dans core.txt)"
+    return
+}
+. (Join-Path $global:core_database 'dbmenu.ps1')
 
 # fonctions
 $fun = join-path $database_config "functions.ps1"

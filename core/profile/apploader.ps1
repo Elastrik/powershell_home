@@ -34,6 +34,9 @@ $corelist = Join-Path $global:profile_path "core.txt"
 if (Test-Path $corelist) {
     $cores = Get-Content $corelist
     foreach ($core in $cores) {
+        # commentaire en fin de ligne (ex. « economy  # auto ») et espaces de bord ignorés
+        $core = ($core -split '#')[0].Trim()
+        if (-not $core) { continue }
         $core_path = Join-Path $global:powershell_core $core
         $core_loader = Join-Path $core_path "core.ps1"
         if (Test-Path $core_loader) {
@@ -47,6 +50,8 @@ $applist = Join-Path $global:profile_path "app.txt"
 if (Test-Path $applist) {
     $apps = Get-Content $applist
     foreach ($app in $apps) {
+        $app = ($app -split '#')[0].Trim()
+        if (-not $app) { continue }
         $app_path = Join-Path $global:powershell_app $app
         $app_loader = Join-Path $app_path "app.ps1"
         if (Test-Path $app_loader) {

@@ -5,8 +5,6 @@ corrigé par lecture réelle du disque (26/11/2026). Les arborescences ci-dessou
 **exemples représentatifs, pas des listes exhaustives** : de nouveaux Core, App ou profils
 peuvent exister sans figurer ici.
 
-Contenu identique maintenu dans `.clinerules/10_architecture.md`.
-
 ## Racine
 
 ```
@@ -42,10 +40,12 @@ Chaque module Core suit : `core.ps1` → `config/variables.ps1` → classe(s) m�
 app/
 ├── sailor/            # app.ps1, config/, modules/
 │   └── modules/
-│       ├── core/      # bag, dockMap, merchant, wallet, settings, fleet, reef (Briseroc : récifs = dossiers vides) — coeur interne de sailor
-│       │              # sailordb : base SQLite unique (migrations/, seed/) → persistent/database/sailor.sqlite
+│       ├── core/      # dockMap, screen, settings, fleet, reef (Briseroc : récifs = dossiers vides) — coeur interne de sailor
+│       │              # sailordb : base SQLite de sailor (migrations/) → persistent/database/sailor.sqlite
 │       └── app/       # bigfish, cargo, shortcut, shipyard (flotte autonome + fleet_tick.ps1, job scheduler) — sous-applications de sailor
-└── llm/               # app.ps1, config/, modules/core/LlmCore.ps1
+├── memo/              # app.ps1, config/, modules/
+├── dunge/             # app.ps1, config/, modules/, seed/
+└── market/            # app.ps1, config/, modules/, seed/
 ```
 
 Chaque App suit : `app.ps1` → `config/variables.ps1` → `config/functions.ps1` →
@@ -65,7 +65,7 @@ home/profile/<Profil>/
 │   ├── logo.ps1
 │   ├── welcome.ps1
 │   └── main.menu.json # menu principal (commande mmm)
-└── persistent/        # données sauvegardées par les apps (ex: wallet.json, docks.json)
+└── persistent/        # données sauvegardées par les apps (ex: database/*.sqlite)
 ```
 
 ## Règles invariantes

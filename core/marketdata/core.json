@@ -1,0 +1,4 @@
+{
+  "label": "Cours de marché",
+  "requires": ["database"]
+}

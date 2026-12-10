@@ -12,6 +12,7 @@ class FishType {
         'orque'     = 1GB
         'baleine'   = 10GB
     }
+
     static [Hashtable] $fishColor = @{
         'krill'     = 'DarkGray'
         'maquereau' = 'Gray'
@@ -21,6 +22,7 @@ class FishType {
         'orque'     = 'Red'
         'baleine'   = 'Magenta'
     }
+
     [String] $name
     [String] $color
     
@@ -39,6 +41,7 @@ class FishType {
     }
 
 }
+
 # Poissons
 class FishFile {
     [System.IO.FileInfo] $file
@@ -122,8 +125,11 @@ class FishNet {
         }
     }
 
-    # Supprime puis credite les poissons de $toSell ; les echecs restent dans le filet
-    hidden [void] SellList([FishFile[]] $toSell, [FishWallet] $wallet) {
+    # Supprime les fichiers de $toSell puis credite en lot ceux supprimes ; les echecs restent dans le filet
+    # Retourne les poissons effectivement vendus
+    hidden [FishFile[]] SellList([FishFile[]] $toSell, [FishWallet] $wallet) {
+        $sold = [System.Collections.Generic.List[FishFile]]::new()
+        [long] $total = 0
         foreach ($fish in $toSell) {
             try {
                 $this.DisposeFile($fish)
@@ -132,20 +138,30 @@ class FishNet {
                 Write-Host "  Echec de suppression : $($fish.file.Name) ($($_.Exception.Message))" -ForegroundColor Red
                 continue
             }
-            $wallet.AddCatch($fish) | Out-Null
+            $total += $fish.GetSaleValue()
+            $sold.Add($fish)
             $this.net.Remove($fish) | Out-Null
         }
-        $this.Persist()
+        if ($sold.Count -eq 0) { return $sold.ToArray() }
+
+        # filet persiste et solde credite : tout ou rien
+        $fishNet = $this
+        try {
+            Invoke-EconomyLinked -Store ([SailorDb]::GetInstance()) -Amount $total -Label 'Vente' -Body { $fishNet.Persist() }.GetNewClosure()
+        }
+        catch {
+            throw "$($sold.Count) fichiers supprimes mais $total $($wallet.Wallet.devise) non credites : $($_.Exception.Message)"
+        }
+        $wallet.CountCatches($sold.Count)
+        return $sold.ToArray()
     }
 
-    [Fishnet] Sell([fishWallet] $wallet) {
-        $this.SellList(@($this.net), $wallet)
-        return $this
+    [FishFile[]] Sell([fishWallet] $wallet) {
+        return $this.SellList(@($this.net), $wallet)
     }
 
-    [FishNet] SellByType([string] $typename, [FishWallet] $wallet) {
-        $this.SellList(@($this.net | Where-Object { $_.fishType.name -eq $typename }), $wallet)
-        return $this
+    [FishFile[]] SellByType([string] $typename, [FishWallet] $wallet) {
+        return $this.SellList(@($this.net | Where-Object { $_.fishType.name -eq $typename }), $wallet)
     }
 
     [Fishnet] empty() {
@@ -154,12 +170,15 @@ class FishNet {
         $this.Persist()
         return $this
     }
+
     [int] getCapacity() {
         return $this.capacity + [Bag]::GetInstance().GetModifier('NetCapacity')
     }
+
     [int] getDeepCapacity() {
         return $this.getCapacity() + [Bag]::GetInstance().GetModifier('DeepNetCapacity')
     }
+
     # places restantes (capacite normale ou profonde)
     [int] Remaining([bool] $deep) {
         $cap = $this.getCapacity()
@@ -182,6 +201,7 @@ class FishNet {
         }.GetNewClosure()
         $db.InTx($body)
     }
+
     [void] Restore() {
         if (-not [Bag]::GetInstance().HasFlag('CanKeepNet')) { return }
         $rows = @([SailorDb]::GetInstance().Query('SELECT path, tag FROM bigfish_net ORDER BY position'))
@@ -198,6 +218,7 @@ class FishNet {
 
 
 }
+
 # Le pecheur
 class Fisher {
     [FishNet]   $net
@@ -205,6 +226,7 @@ class Fisher {
     Fisher() {
         $this.net = [Fishnet]::New()
     }
+
     # Ajoute au filet (sans doublon) les plus gros fichiers, bornes par $max ; type optionnel
     hidden [void] FillNet([object[]] $files, [string] $typename, [int] $max) {
         if ($max -le 0) { return }
@@ -238,11 +260,13 @@ class Fisher {
         $this.FillNet($files, $typename, $this.net.Remaining($false))
         return $this
     }
+
     [Fisher] DeepFish() {
         $files = @(Get-ChildItem -Recurse -File -ErrorAction SilentlyContinue)
         $this.FillNet($files, '', $this.net.Remaining($true))
         return $this
     }
+
     [Fisher] DeepFishByType([string] $typename) {
         $files = @(Get-ChildItem -File -Recurse -ErrorAction SilentlyContinue)
         $this.FillNet($files, $typename, $this.net.Remaining($true))
@@ -265,14 +289,9 @@ class Fisher {
             Write-Host "  Aucun fichier ici." -ForegroundColor DarkGray
             return 0
         }
-        $i = 1
-        foreach ($f in $files) {
-            Write-Host "  $($i.ToString().PadLeft(3,' ')). $($f.Name)" -ForegroundColor Yellow
-            $i++
-        }
-        $choice = Read-Host "  Numero du fichier a harponner (vide = annuler)"
-        if ($choice -notmatch '^\d+$' -or [int]$choice -lt 1 -or [int]$choice -gt $files.Count) { return 0 }
-        if ($this.AddIfRoom([FishFile]::new($files[[int]$choice - 1]), '')) { return 1 }
+        $index = [SailorScreen]::Pick([BigFishMenu]::HarpoonMenu($files))
+        if ($index -lt 0) { return 0 }
+        if ($this.AddIfRoom([FishFile]::new($files[$index]), '')) { return 1 }
         Write-Host "  Filet plein ou fichier deja present." -ForegroundColor Red
         return 0
     }
@@ -330,14 +349,14 @@ class Fisher {
 
 
 
-    [Fisher] Sell([fishWallet] $wallet) {
-        $this.net.Sell($wallet)
-        return $this
+    [FishFile[]] Sell([fishWallet] $wallet) {
+        return $this.net.Sell($wallet)
     }
-    [Fisher] SellByType([string] $typename, [FishWallet] $wallet) {
-        $this.net.SellByType($typename, $wallet)
-        return $this
+
+    [FishFile[]] SellByType([string] $typename, [FishWallet] $wallet) {
+        return $this.net.SellByType($typename, $wallet)
     }
+
     [System.Collections.Generic.List[FishFile]] Scan() {
         $result = [System.Collections.Generic.List[FishFile]]::new()
         
@@ -352,6 +371,7 @@ class Fisher {
         Write-host "Scan made " -ForegroundColor Green
         return $result 
     }
+
     [System.Collections.Generic.List[FishFile]] DeepScan() {
         $result = [System.Collections.Generic.List[FishFile]]::new()
         
@@ -375,53 +395,49 @@ class Fisher {
 ########################
 class FishRenderer {
 
-    [void] RenderNet([BigFish] $bf, [bool] $selling = $false, [string] $type) {
-        $this.RenderHeader($bf)
-        $this.renderWallet($bf)
+    # lignes du filet (ecran Filet et resultats d'action)
+    [object[]] NetLines([BigFish] $bf, [bool] $selling, [string] $type) {
+        $lines = $this.LogoLines() + [SailorScreen]::WalletLines() + @('')
         $netColor = 'Cyan'
-        Write-Host ""
         if ($selling) {
             $netColor = 'Red'
-            Write-Host "~~ A VENDRE ~~" -ForegroundColor $netColor    
+            $lines += @{ text = '~~ A VENDRE ~~'; color = $netColor }
         }
-        Write-Host "#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#" -ForegroundColor $netColor
-        Write-Host "-#-#- [$(([String]$bf.fisher.net.net.count).PadLeft(4,' '))/$(([String]$bf.fisher.net.getCapacity()).PadLeft(4,' '))] poissons dans le filet -#-#-" -ForegroundColor $netColor
-        if ([string]::IsNullOrEmpty($type)) {
-
-            foreach ($fish in $bf.Fisher.net.net) {
-                $this.RenderFish($fish)
-            }
+        $border = '#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#'
+        $lines += @{ text = $border; color = $netColor }
+        $lines += @{ text = "-#-#- [$(([String]$bf.fisher.net.net.count).PadLeft(4,' '))/$(([String]$bf.fisher.net.getCapacity()).PadLeft(4,' '))] poissons dans le filet -#-#-"; color = $netColor }
+        foreach ($fish in $bf.Fisher.net.net) {
+            if ([string]::IsNullOrEmpty($type) -or $fish.fishtype.name -eq $type) { $lines += $this.FishLine($fish) }
         }
-        else {
-            foreach ($fish in $bf.Fisher.net.net) {
-                if ($fish.fishtype.name -eq $type) {
-                    $this.RenderFish($fish)
-                }
-            }
-        }
-        Write-Host "#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#" -ForegroundColor $netColor
-        if ($selling -eq $false) { $this.RenderFooter() }
+        $lines += @{ text = $border; color = $netColor }
+        if (-not $selling) { $lines += @('', @{ text = '~ Belle prise ? ~'; color = 'Cyan' }) }
+        return $lines
     }
+
+    [void] RenderNet([BigFish] $bf, [bool] $selling = $false, [string] $type) {
+        [Menu]::WriteBody($this.NetLines($bf, $selling, $type))
+    }
+
     # surcharge pour le mode par défaut
     [void] RenderNet([BigFish] $bf) {
         $this.RenderNet($bf, $false, $null)
         Read-Host "[Entrée pour continuer]"
     }
 
-    [void] RenderFish([FishFile] $fish) {
+    [hashtable] FishLine([FishFile] $fish) {
         $padding = 50
         $filler = '-'
-        $fishLabel = "[$($fish.fishType.name)]" 
+        $fishLabel = "[$($fish.fishType.name)]"
 
-        $color = $fish.fishType.color
-
-        Write-Host "~>$($fishLabel.padRight(12,'~')) " -ForegroundColor $color -NoNewline
-        Write-Host "$($fish.file.Name.PadRight($padding,$filler))" -ForegroundColor $color -NoNewline
         $tagLabel = ''
         if ($fish.tag -eq 'epave') { $tagLabel = ' [épave]' }
         elseif ($fish.tag -eq 'algue') { $tagLabel = ' [algue]' }
-        Write-Host " — $($fish.displaySize) -$($fish.GetSaleValue())$([Wallet]::GetInstance().devise)$tagLabel" -ForegroundColor $color
+        return @{
+            text  = "~>$($fishLabel.padRight(12,'~')) $($fish.file.Name.PadRight($padding,$filler)) — $($fish.displaySize) -$($fish.GetSaleValue())$([Wallet]::GetInstance().devise)$tagLabel"
+            color = $fish.fishType.color
+        }
     }
+
     static [string] FormatSize([long] $bytes) {
         $unit = 'Go'
         $size = [math]::Round($bytes / 1GB, 2)
@@ -435,12 +451,9 @@ class FishRenderer {
         }
         return "$size$unit"
     }
-    [void] RenderWallet([BigFish] $bf) {
-        [WalletRenderer]::RenderWallet()
-        
-    }
 
-    [void] RenderHeader([BigFish] $bf) {
+    # logo, et emplacement s'il est en chantier
+    [object[]] LogoLines() {
         $logo = @(
             "  ██████╗ ██╗ ██████╗     ███████╗██╗███████╗██╗  ██╗"
             "  ██╔══██╗██║██╔════╝     ██╔════╝██║██╔════╝██║  ██║"
@@ -451,16 +464,22 @@ class FishRenderer {
         )
 
         $colors = @("Cyan", "Cyan", "Blue", "Blue", "Magenta", "Magenta")
-        write-host ""
+        $lines = @('')
         for ($i = 0; $i -lt $logo.Length; $i++) {
-            Write-Host $logo[$i] -ForegroundColor $colors[$i]
+            $lines += @{ text = $logo[$i]; color = $colors[$i] }
         }
 
         $here = (Get-Location).Path
         if ([Fleet]::IsSite($here)) {
-            Write-Host "  EN_CHANTIER_$(Split-Path $here -Leaf)" -ForegroundColor Red
+            $lines += @{ text = "  EN_CHANTIER_$(Split-Path $here -Leaf)"; color = 'Red' }
         }
+        return $lines
     }
+
+    [void] RenderHeader([BigFish] $bf) {
+        [Menu]::WriteBody($this.LogoLines())
+    }
+
     [void] RenderScan([System.Collections.Generic.List[FishFile]] $scan, [BigFish] $bf) {
         
         $this.RenderHeader($bf)
@@ -495,7 +514,7 @@ class FishRenderer {
             $totalValue += $saleValue
             $totalLength += $fish.file.Length
 
-            $this.RenderFish($fish)
+            [Menu]::WriteBody(@($this.FishLine($fish)))
             $savedLocation = $location
         }
         # dernier dossier
@@ -507,11 +526,6 @@ class FishRenderer {
 
     }
 
-
-    [void] RenderFooter() {
-        Write-Host ""
-        Write-Host "~ Belle prise ? ~" -ForegroundColor Cyan
-    }
 
     [void] RenderError([string] $message) {
         Write-Host "  ~* $message *~" -ForegroundColor Red
@@ -528,80 +542,42 @@ class FishRenderer {
         return "[$($item.name)]"
     }
 
-    [void] RenderHelp([Bigfish] $bf) {
-        $this.RenderHeader($bf)
-        Write-Host ""
-        Write-Host "  COMMANDES DISPONIBLES" -ForegroundColor White
-        Write-Host "  ──────────────────────────────────────────────────────" -ForegroundColor DarkGray
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "fish <n>         " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les n plus gros fichiers du repertoire" -ForegroundColor Gray
+    # ligne d'aide "<prefixe><commande>description"
+    [hashtable] HelpLine([string] $prefix, [string] $command, [string] $description) {
+        return @{ segments = @(
+                @{ text = "  $($prefix.PadRight(8))"; color = 'Cyan' }
+                @{ text = $command.PadRight(17); color = 'Yellow' }
+                @{ text = $description; color = 'Gray' }
+            ) }
+    }
 
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "fish <type>      " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les fichiers d'un type donne $($this.ReqLabel('CanFishByType'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "deepfish <n>     " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les n plus gros fichiers du repertoire et sous dossier $($this.ReqLabel('CanGoDeep'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "deepfish <type>  " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les fichiers d'un type donne du repertoire et sous dossier $($this.ReqLabel('CanGoDeep'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "scan             " -ForegroundColor Yellow -NoNewline
-        Write-Host "Scanne le repertoire $($this.ReqLabel('CanScan'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "deepscan         " -ForegroundColor Yellow -NoNewline
-        Write-Host "Scanne le repertoire et sous dossier $($this.ReqLabel('CanDeepScan'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "harpoon          " -ForegroundColor Yellow -NoNewline
-        Write-Host "Choisit un fichier du repertoire a mettre au filet $($this.ReqLabel('CanHarpoon'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "wrecks           " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les epaves (fichiers > 365 j, +50 %) $($this.ReqLabel('CanFishWrecks'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "schools          " -ForegroundColor Yellow -NoNewline
-        Write-Host "Detecte les doublons, copies au filet $($this.ReqLabel('CanDetectSchools'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "algae            " -ForegroundColor Yellow -NoNewline
-        Write-Host "Peche les algues (extensions de l'item, valeur 1) $($this.ReqLabel('CanFishAlgae'))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "gear             " -ForegroundColor Yellow -NoNewline
-        Write-Host "Affiche l'equipement actif" -ForegroundColor Gray
-
-        Write-Host "  nav     " -ForegroundColor Cyan -NoNewline
-        Write-Host "R                " -ForegroundColor Yellow -NoNewline
-        Write-Host "Brise un recif (dossier vide) $($this.ReqLabel('CanBreakReefs'))" -ForegroundColor Gray
-
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "net              " -ForegroundColor Yellow -NoNewline
-        Write-Host "Affiche le contenu du filet" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "net empty        " -ForegroundColor Yellow -NoNewline
-        Write-Host "Vide le filet sans supprimer les fichiers" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "sell             " -ForegroundColor Yellow -NoNewline
-        Write-Host "Supprime les fichiers du filet et credite le wallet (Corbeille avec $($this.ReqLabel('CanRelease')))" -ForegroundColor Gray
-
-        Write-Host "  bigfish " -ForegroundColor Cyan -NoNewline
-        Write-Host "help             " -ForegroundColor Yellow -NoNewline
-        Write-Host "Affiche cette aide" -ForegroundColor Gray
-
-        Write-Host "  ──────────────────────────────────────────────────────" -ForegroundColor DarkGray
-        Write-Host ""
-        Write-Host "  TYPES DE POISSONS" -ForegroundColor White
-        Write-Host "  ──────────────────────────────────────────────────────" -ForegroundColor DarkGray
+    [object[]] HelpLines() {
+        $rule = @{ text = '  ──────────────────────────────────────────────────────'; color = 'DarkGray' }
+        $lines = @(
+            ''
+            @{ text = '  COMMANDES DISPONIBLES'; color = 'White' }
+            $rule
+            $this.HelpLine('bigfish', 'fish <n>', "Peche les n plus gros fichiers du repertoire")
+            $this.HelpLine('bigfish', 'fish <type>', "Peche les fichiers d'un type donne $($this.ReqLabel('CanFishByType'))")
+            $this.HelpLine('bigfish', 'deepfish <n>', "Peche les n plus gros fichiers du repertoire et sous dossier $($this.ReqLabel('CanGoDeep'))")
+            $this.HelpLine('bigfish', 'deepfish <type>', "Peche les fichiers d'un type donne du repertoire et sous dossier $($this.ReqLabel('CanGoDeep'))")
+            $this.HelpLine('bigfish', 'scan', "Scanne le repertoire $($this.ReqLabel('CanScan'))")
+            $this.HelpLine('bigfish', 'deepscan', "Scanne le repertoire et sous dossier $($this.ReqLabel('CanDeepScan'))")
+            $this.HelpLine('bigfish', 'harpoon', "Choisit un fichier du repertoire a mettre au filet $($this.ReqLabel('CanHarpoon'))")
+            $this.HelpLine('bigfish', 'wrecks', "Peche les epaves (fichiers > 365 j, +50 %) $($this.ReqLabel('CanFishWrecks'))")
+            $this.HelpLine('bigfish', 'schools', "Detecte les doublons, copies au filet $($this.ReqLabel('CanDetectSchools'))")
+            $this.HelpLine('bigfish', 'algae', "Peche les algues (extensions de l'item, valeur 1) $($this.ReqLabel('CanFishAlgae'))")
+            $this.HelpLine('bigfish', 'gear', "Affiche l'equipement actif")
+            $this.HelpLine('nav', 'R', "Brise un recif (dossier vide) $($this.ReqLabel('CanBreakReefs'))")
+            $this.HelpLine('bigfish', 'net', "Affiche le contenu du filet")
+            $this.HelpLine('bigfish', 'net empty', "Vide le filet sans supprimer les fichiers")
+            $this.HelpLine('bigfish', 'sell', "Supprime les fichiers du filet et credite le wallet (Corbeille avec $($this.ReqLabel('CanRelease')))")
+            $this.HelpLine('bigfish', 'help', "Affiche cette aide")
+            $rule
+            ''
+            @{ text = '  TYPES DE POISSONS'; color = 'White' }
+            $rule
+        )
 
         $types = @(
             @{ Name = "krill"; Size = "< 10 Ko"; Color = "DarkGray" }
@@ -613,10 +589,15 @@ class FishRenderer {
             @{ Name = "baleine"; Size = "> 10 Go"; Color = "Magenta" }
         )
         foreach ($t in $types) {
-            Write-Host "  ~>[$($t.Name.PadRight(10))]  $($t.Size)" -ForegroundColor $t.Color
+            $lines += @{ text = "  ~>[$($t.Name.PadRight(10))]  $($t.Size)"; color = $t.Color }
         }
-        Write-Host "  ──────────────────────────────────────────────────────" -ForegroundColor DarkGray
-        Write-Host ""
+        $lines += $rule
+        $lines += ''
+        return $lines
+    }
+
+    [void] RenderHelp([Bigfish] $bf) {
+        [Menu]::WriteBody($this.LogoLines() + $this.HelpLines())
     }
 }
 
@@ -639,7 +620,7 @@ class BigFishMenu {
             color   = "Gray"
         }
         if ($catchAll) {
-            $option.label = "Quitter (Entrée)"
+            $option.label = "Quitter"
             $option.catchAll = $true
         }
         return $option
@@ -662,7 +643,7 @@ class BigFishMenu {
             $list += @{
                 key     = "V"
                 label   = "Vendre les poissons"
-                command = @("bigfish sell", "exit")
+                command = @("bigfish sell", "[SailorScreen]::Pause()", "exit")
                 color   = "Green"
             }
             $list += @{
@@ -678,18 +659,10 @@ class BigFishMenu {
     static [string] FishingMenu() {
         $bf = [BigFish]::GetInstance()
         $capacity = $bf.fisher.net.getCapacity()
-        $menu = @{
-            title    = "~~ BIGFISH - menu de pêche ~~"
-            subtitle = [BigFishMenu]::Location()
-            color    = "DarkCyan"
-            options  = @()
-        }
-
+        $menu = @{ options = @() }
         $optionKey = 1
 
         # peche classique
-        [EquipmentRenderer]::Render('bigfish')
-
         $bag = [Bag]::GetInstance()
         $deepCapacity = $bf.fisher.net.getDeepCapacity()
         $options = @{
@@ -729,7 +702,7 @@ class BigFishMenu {
         $menu.options += @{
             key     = "F"
             label   = "Consulter le Filet"
-            command = @("bigfish net", "exit")
+            command = @("[BigFishMenu]::Go('net')", "exit")
             color   = "Cyan"
         }
         $menu.options += @{
@@ -745,20 +718,36 @@ class BigFishMenu {
             color   = "Blue"
         }
         foreach ($o in [BigFishMenu]::PortOptions()) { $menu.options += $o }
-        $menu.options += @{key='?'; label='Aide'; command=@("[BigFishMenu]::ShowHelp()","exit"); color='Cyan'}
+        $menu.options += @{key='?'; label='Aide'; command=@("[BigFishMenu]::Go('help')","exit"); color='Cyan'}
         $menu.options += [BigFishMenu]::QuitOption($true)
-        return $menu | ConvertTo-Json -Depth 5
+        $body = $bf.Renderer.LogoLines() + [SailorScreen]::EquipmentLines('bigfish')
+        return [SailorScreen]::Json("~~ BIGFISH - menu de pêche ~~", [BigFishMenu]::Location(), "DarkCyan", $menu.options, $body)
     }
 
-    static [void] ShowHelp() {
-        Write-Host ""
-        Write-Host "~~ AIDE BIGFISH ~~" -ForegroundColor Cyan
-        Write-Host "Principe : remplir le filet supprime les fichiers du dossier (corbeille) et les transforme en poissons."
-        Write-Host "Lever l'ancre permet de changer de dossier. Les options verrouillees s'achetent chez le marchand."
-        Write-Host "Vente et marchand ne sont possibles qu'a un port (setDock). Un dossier en chantier est refuse."
+    # option de retour a la peche (catchAll)
+    static [hashtable] BackToFishing([string] $key, [string] $label, [string] $color) {
+        return @{ key = $key; label = $label; command = @("[BigFishMenu]::Go('fishing')", "exit"); color = $color; catchAll = $true }
+    }
+
+    static [string] HelpMenu() {
         $bf = [BigFish]::GetInstance()
-        $bf.Renderer.RenderHelp($bf)
-        Read-Host 'Entree pour continuer' | Out-Null
+        $body = $bf.Renderer.LogoLines() + @(
+            ''
+            "Principe : remplir le filet supprime les fichiers du dossier (corbeille) et les transforme en poissons."
+            "Lever l'ancre permet de changer de dossier. Les options verrouillees s'achetent chez le marchand."
+            "Vente et marchand ne sont possibles qu'a un port (setDock). Un dossier en chantier est refuse."
+        ) + $bf.Renderer.HelpLines()
+        return [SailorScreen]::Json("~~ AIDE BIGFISH ~~", "Aide", "Cyan", @([BigFishMenu]::BackToFishing('Q', 'Retour', 'Gray')), $body)
+    }
+
+    static [string] NetMenu() {
+        $bf = [BigFish]::GetInstance()
+        return [SailorScreen]::Json("~~ BIGFISH - Filet ~~", [BigFishMenu]::Location(), "DarkCyan", @([BigFishMenu]::BackToFishing('Q', 'Retour', 'Gray')), $bf.Renderer.NetLines($bf, $false, ''))
+    }
+
+    static [string] HarpoonMenu([object[]] $files) {
+        $items = @(foreach ($f in $files) { @{ label = $f.Name; color = 'Yellow' } })
+        return [SailorScreen]::PickJson("~~ BIGFISH - Harpon ~~", "Choisir le fichier à harponner", $items)
     }
 
     static [string] FishByTypeMenu() {
@@ -766,6 +755,7 @@ class BigFishMenu {
             title    = "~~ BIGFISH - Peche par type ~~"
             subtitle = [BigFishMenu]::Location()
             color    = "DarkBlue"
+            mode     = "select"
             options  = @()
         }
 
@@ -783,13 +773,7 @@ class BigFishMenu {
             $menu.options += $options
         }
 
-        $menu.options += @{
-            key      = "*"
-            label    = "Retour (autre touche)"
-            catchAll = $true
-            command  = @("[BigFishMenu]::Go('fishing')", "exit")
-            color    = "DarkYellow"
-        }
+        $menu.options += [BigFishMenu]::BackToFishing('Q', 'Retour', 'DarkYellow')
         return $menu | ConvertTo-Json -Depth 5
     }
 
@@ -801,6 +785,7 @@ class BigFishMenu {
             title    = "~~ BIGFISH - menu de Navigation ~~"
             subtitle = [BigFishMenu]::Location()
             color    = "Blue"
+            mode     = "select"
             options  = @()
         }
         if ([Bag]::GetInstance().HasFlag('CanShowMap')) {
@@ -821,6 +806,22 @@ class BigFishMenu {
             label   = "Demi-tour (..)"
             command = @("Set-Location -LiteralPath '..'", "exit")
             color   = "Blue"
+        }
+
+        # a la racine d'un lecteur : une option par autre lecteur FileSystem pret
+        if ($path -match '^[A-Za-z]:\\?$') {
+            $curDrive = $path.Substring(0, 1).ToUpper()
+            foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+                if (-not $d.IsReady) { continue }
+                $letter = $d.Name.Substring(0, 1).ToUpper()
+                if ($letter -eq $curDrive) { continue }
+                $menu.options += @{
+                    key     = "$($letter):"
+                    label   = "Lecteur $($d.Name)"
+                    command = @("Set-Location -LiteralPath '$($d.Name)'", "exit")
+                    color   = "Blue"
+                }
+            }
         }
 
         $detect = [Reef]::CanDetect()
@@ -876,13 +877,7 @@ class BigFishMenu {
         }
         foreach ($o in [BigFishMenu]::PortOptions()) { $menu.options += $o }
 
-        $menu.options += @{
-            key      = "*"
-            label    = "Poser l'ancre (autre touche)"
-            catchAll = $true
-            command  = @("[BigFishMenu]::Go('fishing')", "exit")
-            color    = "DarkYellow"
-        }
+        $menu.options += [BigFishMenu]::BackToFishing('A', "Poser l'ancre", 'DarkYellow')
         $menu.options += [BigFishMenu]::QuitOption()
         return $menu | ConvertTo-Json -Depth 5
     }
@@ -898,15 +893,9 @@ class FishWallet {
         $this.Wallet = [Wallet]::GetInstance()
     }
 
-    [int] AddCatch([FishFile] $fish) {
-        $amount = $fish.GetSaleValue()
-        $this.Wallet.AddValue($amount)
-
-        # Mettre à jour FishCount dans les métadonnées
-        $currentCount = $this.Wallet.GetMetadata("FishCount")
-        if ($null -eq $currentCount) { $currentCount = 0 }
-        $this.Wallet.SetMetadata("FishCount", $currentCount + 1)
-        return $amount
+    # Mettre à jour FishCount dans les métadonnées
+    [void] CountCatches([int] $count) {
+        $this.Wallet.SetMetadata("FishCount", $this.GetFishCount() + $count)
     }
 
     [int] GetFishCount() {
@@ -958,16 +947,19 @@ class BigFish {
         $this.Fisher.Harpoon() | Out-Null
         $this.Renderer.RenderNet($this)
     }
+
     [void] Wrecks() {
         if (-not $this.Require('CanFishWrecks', 'Epaves')) { return }
         $this.Fisher.FishWrecks() | Out-Null
         $this.Renderer.RenderNet($this)
     }
+
     [void] Schools() {
         if (-not $this.Require('CanDetectSchools', 'Bancs')) { return }
         $this.Fisher.DetectSchools() | Out-Null
         $this.Renderer.RenderNet($this)
     }
+
     [void] Algae() {
         if (-not $this.Require('CanFishAlgae', 'Algues')) { return }
         $this.Fisher.FishAlgae() | Out-Null
@@ -986,25 +978,23 @@ class BigFish {
             "wrecks" { $this.Wrecks() }
             "schools" { $this.Schools() }
             "algae" { $this.Algae() }
-            "gear" { [EquipmentRenderer]::Render('bigfish'); Read-Host "[Entrée pour continuer]" }
+            "gear" { Show-Equipment -App bigfish; Read-Host "[Entrée pour continuer]" }
             "help" { $this.Renderer.RenderHelp($this) }
             default {
-                $this.Renderer.RenderHeader($this)
                 [BigFishMenu]::Go('fishing')
                 while ($global:sailor_bigfish_screen -ne 'quit') {
                     $screen = $global:sailor_bigfish_screen
                     $json = switch ($screen) {
                         'sailing' { [BigFishMenu]::SailingMenu() }
                         'type' { [BigFishMenu]::FishByTypeMenu() }
+                        'help' { [BigFishMenu]::HelpMenu() }
+                        'net' { [BigFishMenu]::NetMenu() }
                         default { [BigFishMenu]::FishingMenu() }
                     }
-                    $choice = [Menu]::New($json).Show()
-                    if ($global:sailor_bigfish_screen -eq 'quit') {
-                        # fixe par l'option Quitter du menu ; 'q' seul n'quitte plus
-                        continue
-                    }
-                }
-                $global:sailor_bigfish_screen = $null
+                    $menu = [Menu]::New($json)
+                    $choice = $menu.Show()
+                    if ([SailorScreen]::BadNumber($menu, $choice)) { [BigFishMenu]::Go($screen) }
+                }                $global:sailor_bigfish_screen = $null
             }
         }
     }
@@ -1031,6 +1021,7 @@ class BigFish {
         }
         $this.Renderer.RenderNet($this)
     }
+
     [void] DeepFish([string] $param) {
         $site = [Fleet]::IsSite((Get-Location).Path)
         if ($site) {
@@ -1048,6 +1039,7 @@ class BigFish {
         }
         $this.Renderer.RenderNet($this)
     }
+
     [void] Scan([string] $param) {
         if (-not $this.Require('CanScan', 'Scan')) { return }
         $this.Renderer.RenderScan($this.Fisher.Scan(), $this)
@@ -1060,41 +1052,49 @@ class BigFish {
 
     [void] Sell([string] $param) {
         $this.Renderer.RenderNet($this, $true, $param)
-        $sold = @($this.Fisher.net.net)
+        $candidates = @($this.Fisher.net.net)
         if ($param -and $param -ne "") {
-            $sold = @($sold | Where-Object { $_.fishType.name -eq $param })
+            $candidates = @($candidates | Where-Object { $_.fishType.name -eq $param })
         }
         $total = 0
-        $baseTotal = 0
-        foreach ($f in $sold) {
-            $total += $f.GetSaleValue()
-            $baseTotal += $f.GetBaseSaleValue()
-        }
+        foreach ($f in $candidates) { $total += $f.GetSaleValue() }
         $devise = [Wallet]::GetInstance().devise
-        if ($sold.Count -eq 0) {
+        if ($candidates.Count -eq 0) {
             Write-Host "  Aucun poisson a vendre." -ForegroundColor DarkGray
             return
         }
         Write-Host " "
-        Write-Host "  Vendre $($sold.Count) poissons pour $total$devise ? (O/n)" -ForegroundColor Yellow -NoNewline
+        Write-Host "  Vendre $($candidates.Count) poissons pour $total$devise ? (O/n)" -ForegroundColor Yellow -NoNewline
         $confirm = Read-Host " "
-        if ($sold.Count -gt 0 -and ($confirm -eq '' -or $confirm -match '^[oOyY]')) {
+        if ($confirm -eq '' -or $confirm -match '^[oOyY]') {
             $bonus = [Bag]::GetInstance().GetModifier('FishValueBonus')
             $released = [Bag]::GetInstance().HasFlag('CanRelease')
-            if ($param -and $param -ne "") {
-                $this.Fisher.SellByType($param, $this.wallet)
+            [FishFile[]] $sold = @()
+            try {
+                if ($param -and $param -ne "") {
+                    $sold = $this.Fisher.SellByType($param, $this.wallet)
+                }
+                else {
+                    $sold = $this.Fisher.Sell($this.wallet)
+                }
             }
-            else {
-                $this.Fisher.Sell($this.wallet)
+            catch {
+                $this.Renderer.RenderError($_.Exception.Message)
+                return
             }
-            if ($bonus -gt 0) {
-                $this.Renderer.RenderSuccess("Appât doré : +$bonus % (+$($total - $baseTotal)$devise)")
-            }
-            if ($released) {
-                $this.Renderer.RenderSuccess("Vivier : $($sold.Count) fichiers envoyés à la Corbeille")
-            }
-            else {
-                $this.Renderer.RenderSuccess("Fichiers supprimes !")
+            # messages de succes : sur les seuls poissons vendus
+            if ($sold.Count -gt 0) {
+                if ($bonus -gt 0) {
+                    $gain = 0
+                    foreach ($f in $sold) { $gain += $f.GetSaleValue() - $f.GetBaseSaleValue() }
+                    $this.Renderer.RenderSuccess("Appât doré : +$bonus % (+$gain$devise)")
+                }
+                if ($released) {
+                    $this.Renderer.RenderSuccess("Vivier : $($sold.Count) fichiers envoyés à la Corbeille")
+                }
+                else {
+                    $this.Renderer.RenderSuccess("Fichiers supprimes !")
+                }
             }
         }
         if ( $this.Fisher.net.net.count -gt 0) {

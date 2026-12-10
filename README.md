@@ -48,7 +48,6 @@ functions, aliases, welcome screen and main menu.
 | **PowerShell 7+** (`pwsh`) | Windows PowerShell 5.1 is **not** supported. Check with `$PSVersionTable.PSVersion`. |
 | **Windows** | Paths and several helpers (`free`, `ports`, …) assume Windows. |
 | **PSSQLite** module | Needed by the `database` Core and by every app that stores data (`memo`, `sailor`). |
-| Local LLM server *(optional)* | Only for the `llm` app. The default endpoint is `http://localhost:1234` (e.g. LM Studio). |
 
 Install PowerShell 7: <https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows>
 
@@ -129,7 +128,6 @@ powershell_home/
 │       ├── apploader.ps1    # Loads everything, in order
 │       └── common/config/   # Shared variables/functions/aliases, loaded first
 ├── app/                     # App modules: features (may depend on core/)
-│   ├── llm/                 # Chat client for a local LLM server
 │   ├── memo/                # Notes and reminders stored in SQLite
 │   └── sailor/              # Gamified navigation toolkit (own internal core/ and app/)
 ├── home/
@@ -195,7 +193,6 @@ Everything for a profile is in `home/profile/<Name>/`:
   "color": "Cyan",
   "options": [
     { "key": "M", "label": "Memos",       "command": "memo",  "color": "Yellow" },
-    { "key": "L", "label": "Chat with LLM", "command": "llm", "color": "Magenta" },
     { "key": "Q", "label": "Quit",        "command": "exit",  "color": "Gray" }
   ]
 }
@@ -213,6 +210,7 @@ An option can also open a submenu by pointing `submenu` to another `.menu.json` 
 |---|---|---|
 | `menu` | JSON-defined interactive CLI menus, with submenus. | `mainmenu` (`mm`) |
 | `database` | SQLite wrapper (`DataBaseManager`) built on PSSQLite. | `dbcreate`, `dbtables` |
+| `economy` | Shared currency, bag, items and merchant (SQLite), with per-app item catalogs. Requires `menu`, `database`. | `Show-Wallet`, `Show-Bag`, `Show-Merchant`, `Add-EconomyCatalog` |
 | `welcome` | Shows the profile logo and greeting at startup. | `Welcome` |
 | `profile/common` | Unix-style helpers loaded for every profile. | `ll`, `la`, `touch`, `mkcd`, `head`, `tail`, `grep`, `which`, `df`, `free`, `myip`, `ports`, … |
 
@@ -225,8 +223,7 @@ An option can also open a submenu by pointing `submenu` to another `.menu.json` 
 | App | Description | Commands | Requires |
 |---|---|---|---|
 | `memo` | Notes and reminders stored in SQLite, with an interactive menu. | `memo`, `memoRappels`, `memoRappelsEchus` | `menu`, `database` |
-| `llm` | Chat client for a local LLM server (default `http://localhost:1234`). | `llm` | — |
-| `sailor` | Gamified navigation toolkit: bookmark folders as "docks", earn rewards, manage a wallet and a bag, trade with a merchant, plus mini-apps. | `Dock`, `setDock`, `Wallet`, `Bag`, `Merchant`, `bigfish` (`bf`), `cargo`, `shortcut` (`scut`) | `menu`, `database` |
+| `sailor` | Gamified navigation toolkit: bookmark folders as "docks", earn rewards, manage a wallet and a bag, trade with a merchant, plus mini-apps. | `Dock`, `setDock`, `Wallet`, `Bag`, `Merchant`, `bigfish` (`bf`), `cargo`, `shortcut` (`scut`) | `menu`, `database`, `economy` |
 
 Most commands accept a `help` argument, for example `cargo help` or `bigfish help`.
 
@@ -290,7 +287,6 @@ These rules keep the framework predictable. Please follow them when contributing
 | Warning that PSSQLite is missing | Run `Install-Module PSSQLite -Scope CurrentUser`, or `core/database/install.ps1`. |
 | An app fails to load or cannot find a class | Check that every Core module it requires is listed in the profile's `core.txt`. |
 | Scripts are blocked | Allow local scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. |
-| `llm` cannot connect | Start your local LLM server, or change the API URL used by the app. |
 | Wrong profile loads | Check the `-ProfileName` value in `$PROFILE`. |
 
 ---

@@ -1,0 +1,7 @@
+{
+  "label": "Dunge",
+  "requires": ["menu", "database", "economy"],
+  "entries": [
+    { "key": "D", "label": "Dunge", "command": "dunge" }
+  ]
+}

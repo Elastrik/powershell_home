@@ -56,6 +56,22 @@ function Disable-Scheduler {
     return $task.GetInfo()
 }
 
+# desinscrit la tache Windows quand plus aucun job n'existe ; une tache etrangere est conservee
+function Remove-SchedulerIdleTask {
+    [CmdletBinding()]
+    param()
+    $count = 0
+    if (Test-Path -LiteralPath $global:scheduler_db -PathType Leaf) {
+        $store = sched_OpenStore
+        try { $count = @($store.GetJobs()).Count } finally { $store.Close() }
+    }
+    $task = [SchedulerTask]::New()
+    $info = $task.GetInfo()
+    $remove = ($count -eq 0 -and $info.Exists -and -not $info.Foreign)
+    if ($remove) { $task.Remove() }
+    return [pscustomobject]@{ TaskName = $info.TaskName; JobCount = $count; Exists = $info.Exists; Foreign = $info.Foreign; Removed = $remove }
+}
+
 function Get-SchedulerStatus {
     [CmdletBinding()]
     param()
@@ -74,6 +90,8 @@ function Get-SchedulerStatus {
         ActiveJobs  = $enabled.Count
         NextJobName = if ($next) { $next.name } else { $null }
         NextJobRun  = if ($next) { $next.next_run } else { $null }
+        RunnerPath  = $info.RunnerPath
+        Foreign     = $info.Foreign
     }
 }
 
@@ -240,6 +258,54 @@ function Get-SchedulerRun {
 
 # --- ecrans (menu) ---
 
+function sched_LoadSettings {
+    if (-not (Test-Path -LiteralPath $global:scheduler_settings -PathType Leaf)) { return @{} }
+    try { return (Get-Content $global:scheduler_settings -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable) }
+    catch { return @{} }
+}
+
+function sched_SaveSettings {
+    param([hashtable]$Settings)
+    $dir = Split-Path $global:scheduler_settings
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $Settings | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $global:scheduler_settings -Encoding UTF8 -NoNewline
+}
+
+function sched_SettingsLoop {
+    $default = Join-Path $global:persistent_data "scheduler/logs"
+    while ($true) {
+        try { $choice = ([Menu]::New([SchedulerMenu]::Settings())).Show() }
+        catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red; sched_Pause; return }
+        switch ($choice.ToUpper()) {
+            'L' {
+                $path = sched_Ask "Repertoire des logs (chemin absolu)" $global:scheduler_logs
+                if ([string]::IsNullOrWhiteSpace($path)) { continue }
+                $path = $path.TrimEnd('\', '/')
+                if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+                    $cr = sched_Ask "Dossier absent. Creer ? (O/N)" "O"
+                    if ($cr -notmatch '^[Oo]') { continue }
+                    New-Item -ItemType Directory -Path $path -Force | Out-Null
+                }
+                $s = sched_LoadSettings
+                $s['logs_path'] = $path
+                sched_SaveSettings $s
+                $global:scheduler_logs = $path
+                Write-Host "Repertoire mis a jour : $path" -ForegroundColor Green
+                sched_Pause
+            }
+            'R' {
+                $s = sched_LoadSettings
+                $s['logs_path'] = ''
+                sched_SaveSettings $s
+                $global:scheduler_logs = $default
+                Write-Host "Repertoire reinitialise : $default" -ForegroundColor Green
+                sched_Pause
+            }
+            default { return }
+        }
+    }
+}
+
 function sched_Ask {
     param([string]$Prompt, $Default)
     $suffix = ''
@@ -386,6 +452,78 @@ function sched_JobDetailLoop {
     }
 }
 
+function sched_RenameTask {
+    $prefix = $global:scheduler_task_prefix
+    $curName = $global:scheduler_task_name
+    $curSuffix = if ($curName.StartsWith($prefix)) { $curName.Substring($prefix.Length) } else { $global:profile_name }
+    $suffixInput = sched_Ask "Suffixe de la tache ($prefix<suffixe> ; '-' = defaut)" $curSuffix
+    if ([string]::IsNullOrWhiteSpace($suffixInput)) { return }
+    $suffixInput = $suffixInput.Trim()
+
+    $resetToDefault = $false
+    if ($suffixInput -eq '-') {
+        $resetToDefault = $true
+        $newName = "$prefix$($global:profile_name)"
+    }
+    elseif ($suffixInput -match '^[A-Za-z0-9._-]{1,100}$') {
+        $newName = "$prefix$suffixInput"
+    }
+    else {
+        Write-Host "Suffixe invalide (lettres, chiffres, '.', '_', '-' uniquement)." -ForegroundColor Red
+        sched_Pause
+        return
+    }
+
+    if ($newName -eq $curName) { return }
+
+    $existing = Get-ScheduledTask -TaskName $newName -ErrorAction SilentlyContinue
+    if ($null -ne $existing) {
+        $probe = [SchedulerTask]::New($newName)
+        $info = $probe.GetInfo()
+        if ($info.Foreign) {
+            Write-Host "Nom deja utilise par une tache etrangere (runner $($info.RunnerPath), profil $($info.TaskProfile))." -ForegroundColor Red
+            sched_Pause
+            return
+        }
+    }
+
+    $old = [SchedulerTask]::New($curName)
+    $oldInfo = $old.GetInfo()
+    if ($oldInfo.Exists -and -not $oldInfo.Foreign) {
+        $a = sched_Ask "Desinscrire l'ancienne tache $curName ? (O/n)" "O"
+        if ($a -match '^[Oo]') {
+            try { $old.Remove() }
+            catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red; sched_Pause; return }
+        }
+    }
+
+    $s = sched_LoadSettings
+    if ($resetToDefault) { $s['task_name'] = '' } else { $s['task_name'] = $newName }
+    sched_SaveSettings $s
+    $global:scheduler_task_name = $newName
+    Write-Host "Nom de tache : $newName" -ForegroundColor Green
+    sched_Pause
+}
+
+function sched_TaskListLoop {
+    while ($true) {
+        try { $choice = ([Menu]::New([SchedulerMenu]::TaskList())).Show() }
+        catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red; sched_Pause; return }
+        $idx = 0
+        if (-not [int]::TryParse([string]$choice, [ref]$idx)) { return }
+        $others = @([SchedulerTask]::ListOthers())
+        if ($idx -lt 1 -or $idx -gt $others.Count) { return }
+        $name = $others[$idx - 1].Name
+        try {
+            [SchedulerTask]::New($name).Remove()
+            Write-Host "Tache desinscrite : $name" -ForegroundColor Green
+        }
+        catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red }
+        sched_Pause
+        if (@([SchedulerTask]::ListOthers()).Count -eq 0) { return }
+    }
+}
+
 function sched_JobListLoop {
     while ($true) {
         try { $choice = ([Menu]::New([SchedulerMenu]::JobList())).Show() }
@@ -403,7 +541,20 @@ function Start-SchedulerMenu {
     [CmdletBinding()]
     param()
     while ($true) {
-        try { $choice = ([Menu]::New([SchedulerMenu]::Main())).Show() }
+        try {
+            $menu = [Menu]::New([SchedulerMenu]::Main())
+            $menu.SetHeader({
+                try {
+                    $info = ([SchedulerTask]::New()).GetInfo()
+                    if ($info.Exists -and $info.RunnerPath) {
+                        $color = if ($info.Foreign) { 'Red' } else { 'DarkGray' }
+                        Write-Host "Runner : $($info.RunnerPath)" -ForegroundColor $color
+                    }
+                }
+                catch {}
+            })
+            $choice = $menu.Show()
+        }
         catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red; return }
         switch ($choice.ToUpper()) {
             '1' {
@@ -413,8 +564,26 @@ function Start-SchedulerMenu {
                 }
                 catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red; sched_Pause }
             }
+            'I' {
+                try {
+                    $task = [SchedulerTask]::New()
+                    if ($task.GetInfo().Exists) {
+                        $task.Remove()
+                        Write-Host "Tache desinscrite." -ForegroundColor Green
+                    }
+                    else {
+                        Enable-Scheduler | Out-Null
+                        Write-Host "Tache inscrite." -ForegroundColor Green
+                    }
+                }
+                catch { Write-Host "Erreur : $($_.Exception.Message)" -ForegroundColor Red }
+                sched_Pause
+            }
+            'N' { sched_RenameTask }
+            'T' { sched_TaskListLoop }
             '2' { sched_JobListLoop }
             '3' { sched_AddJobScreen }
+            '4' { sched_SettingsLoop }
             'Q' { return }
         }
     }

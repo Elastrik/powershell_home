@@ -1,144 +1,17 @@
-﻿# SailorDb : base SQLite unique de Sailor (persistent_data/database/sailor.sqlite)
-#
-# Regles d'ecriture des migrations (migrations/NNN_nom.ps1) :
-#  - ne jamais appeler GetInstance() (la base est en cours de creation) ;
-#  - ajouter `| Out-Null` sur tous les appels (Query, SetMeta, ...) ;
-#  - la derniere sortie de Up doit etre $true (succes) ou $false (echec) ;
-#  - les scriptblocks n'utilisent que `param($db)` et des variables globales.
-#  - le fichier renvoie une hashtable : @{ Version; Name; Up; PostCommit (optionnel) }
+# SailorDb : base SQLite unique de Sailor (persistent_data/database/sailor.sqlite)
+# Table meta : sailor_meta. AfterMigrate : renommage de l'ancienne base shortcut.sqlite deja reprise.
+# Regles d'ecriture des migrations : en-tete de core/database/sqlitestore.ps1.
 
-class SailorDb {
-    [DataBaseManager] $db
-    [string] $DbPath
-    [int] $txDepth = 0
-    [bool] $rollbackOnly = $false
-
-    SailorDb([string]$path) {
-        $this.DbPath = $path
-        $this.db = [DataBaseManager]::new($path, $false)
-    }
+class SailorDb : SqliteStore {
+    SailorDb([string]$path) : base($path, 'SailorDb', @('PRAGMA foreign_keys = ON;', 'PRAGMA busy_timeout = 3000;'), (Join-Path $global:sailor_db_module_path 'migrations')) {}
 
     static [SailorDb] GetInstance() {
         if ($null -eq $global:sailor_db) {
-            $dir = Join-Path $global:persistent_data "database"
-            if (-not (Test-Path -LiteralPath $dir)) {
-                New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            }
-            $i = [SailorDb]::new((Join-Path $dir "sailor.sqlite"))
+            $i = [SailorDb]::new((Join-Path $global:persistent_data 'database/sailor.sqlite'))
             $i.Migrate()
             $global:sailor_db = $i
         }
         return $global:sailor_db
-    }
-
-    hidden [void] Open() {
-        if (-not $this.db.IsConnected()) {
-            $this.db.Connect()
-            $this.db.Query("PRAGMA foreign_keys = ON;") | Out-Null
-            $this.db.Query("PRAGMA busy_timeout = 3000;") | Out-Null
-        }
-        if (-not $this.db.IsConnected()) {
-            throw "[SailorDb] connexion impossible"
-        }
-    }
-
-    [object[]] Query([string]$sql) {
-        return $this.Query($sql, $null)
-    }
-
-    [object[]] Query([string]$sql, [hashtable]$p) {
-        $this.Open()
-        # En transaction, db.ThrowOnError = $true : toute erreur SQL leve (connexion conservee)
-        if ($null -eq $p) {
-            $r = $this.db.Query($sql)
-        } else {
-            $r = $this.db.Query($sql, $p)
-        }
-        if ($this.txDepth -eq 0) {
-            $this.db.Disconnect()
-        }
-        if ($null -eq $r) { return @() }
-        return @($r)
-    }
-
-    [object] Scalar([string]$sql) {
-        return $this.Scalar($sql, $null)
-    }
-
-    [object] Scalar([string]$sql, [hashtable]$params) {
-        $r = $this.Query($sql, $params)
-        if ($r.Count -eq 0) { return $null }
-        $prop = $r[0].PSObject.Properties | Select-Object -First 1
-        if ($null -eq $prop) { return $null }
-        return $prop.Value
-    }
-
-    [void] BeginTx() {
-        $this.Open()
-        if ($this.txDepth -eq 0) {
-            $this.db.ThrowOnError = $true
-            try {
-                $this.db.Query("BEGIN TRANSACTION;") | Out-Null
-            } catch {
-                $this.db.ThrowOnError = $false
-                $this.db.Disconnect()
-                throw
-            }
-        }
-        $this.txDepth++
-    }
-
-    [void] CommitTx() {
-        # Aucune transaction active (deja annulee par un rollback imbrique) : jamais de COMMIT
-        if ($this.txDepth -eq 0) { return }
-        $this.txDepth--
-        if ($this.txDepth -eq 0) {
-            $wasRollbackOnly = $this.rollbackOnly
-            $this.rollbackOnly = $false
-            try {
-                if ($wasRollbackOnly) {
-                    $this.db.Query("ROLLBACK;") | Out-Null
-                } else {
-                    $this.db.Query("COMMIT;") | Out-Null
-                }
-            } finally {
-                $this.db.ThrowOnError = $false
-                $this.db.Disconnect()
-            }
-            if ($wasRollbackOnly) {
-                throw "[SailorDb] transaction annulee (rollback imbrique)"
-            }
-        }
-    }
-
-    [void] RollbackTx() {
-        if ($this.txDepth -gt 1) {
-            # imbrique : on marque rollback-only, le niveau externe annulera
-            $this.rollbackOnly = $true
-            $this.txDepth--
-            return
-        }
-        try {
-            if ($this.txDepth -gt 0) {
-                $this.db.Query("ROLLBACK;") | Out-Null
-            }
-        } finally {
-            $this.rollbackOnly = $false
-            $this.txDepth = 0
-            $this.db.ThrowOnError = $false
-            $this.db.Disconnect()
-        }
-    }
-
-    [void] InTx([scriptblock]$body) {
-        $this.BeginTx()
-        try {
-            & $body | Out-Null
-            $this.CommitTx()
-        } catch {
-            $this.RollbackTx()
-            throw
-        }
     }
 
     # [object] et non [string] : un retour [string] convertirait $null en '' (clé absente indétectable)
@@ -212,52 +85,7 @@ class SailorDb {
         }
     }
 
-    [void] Migrate() {
-        $cur = [int]($this.Scalar("PRAGMA user_version;"))
-
-        $dir = Join-Path $global:sailor_db_module_path "migrations"
-        $all = @()
-        if (Test-Path -LiteralPath $dir) {
-            foreach ($f in (Get-ChildItem -LiteralPath $dir -Filter *.ps1 | Sort-Object Name)) {
-                $out = & $f.FullName
-                $m = $out | Where-Object { $_ -is [hashtable] } | Select-Object -Last 1
-                if ($null -ne $m) { $all += $m }
-            }
-        }
-        $pending = @($all | Where-Object { [int]$_.Version -gt $cur } | Sort-Object { [int]$_.Version })
-
-        if ($pending.Count -gt 0 -and $cur -gt 0) {
-            $this.db.Disconnect()
-            Copy-Item -LiteralPath $this.DbPath -Destination "$($this.DbPath).bak-v$cur" -Force
-        }
-
-        foreach ($m in $pending) {
-            $this.BeginTx()
-            $ok = $false
-            try {
-                $res = @(& $m.Up $this)
-                $ok = ($res.Count -gt 0 -and $res[-1] -eq $true)
-            } catch {
-                Write-Host $_ -ForegroundColor Red
-                $ok = $false
-            }
-            if (-not $ok) {
-                $this.RollbackTx()
-                $msg = "[SailorDb] migration $($m.Version) $($m.Name) échouée"
-                Write-Host $msg -ForegroundColor Red
-                throw $msg
-            }
-            $this.db.Query("PRAGMA user_version = $([int]$m.Version);") | Out-Null
-            $this.CommitTx()
-            if ($m.PostCommit) {
-                try {
-                    & $m.PostCommit $this | Out-Null
-                } catch {
-                    Write-Host "[SailorDb] PostCommit $($m.Name) en erreur : $_" -ForegroundColor Yellow
-                }
-            }
-        }
-
+    hidden [void] AfterMigrate() {
         # Rattrapage : renomme les anciennes bases deja migrees.
         # Shortcut : ancienne base database/shortcut.sqlite (pool de connexions vide avant renommage).
         $legacy = @( @{ Store='shortcut'; Path=(Join-Path $global:persistent_data 'database/shortcut.sqlite') } )

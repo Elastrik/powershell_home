@@ -1,4 +1,5 @@
 {
+    "mode": "select",
     "title": "~~ MENU MAISON ~~",
     "subtitle": "Que souhaitez-vous faire ?",
     "color": "Yellow",
@@ -48,6 +49,16 @@
             "key": "C",
             "label": "Cargo — transport de fichier",
             "command": "cargo"
+        },
+        {
+            "key": "A",
+            "label": "Apps",
+            "command": "Start-AppsMenu"
+        },
+        {
+            "key": "D",
+            "label": "Apps au démarrage",
+            "command": "Start-AppsStartupMenu"
         },
         {
             "key": "Q",

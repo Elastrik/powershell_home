@@ -71,38 +71,35 @@ function New-Profile {
     }
 
     # Arborescence
-    $folders = @(
-        $base,
-        (Join-Path $base "config"),
-        (Join-Path $base "persistent")
-    )
+    $config = Join-Path $base "config"
+    $base, $config, (Join-Path $base "persistent") | ForEach-Object { New-Item -ItemType Directory -Path $_ | Out-Null }
 
-    $files = @(
-        (Join-Path $base "app.txt"),
-        (Join-Path $base "core.txt"),
-        (Join-Path $base "config\alias.ps1"),
-        (Join-Path $base "config\functions.ps1"),
-        (Join-Path $base "config\logo.ps1"),
-        (Join-Path $base "config\main.menu.json"),
-        (Join-Path $base "config\variables.ps1"),
-        (Join-Path $base "config\welcome.ps1")
-    )
-
-    # Création des dossiers
-    $folders | ForEach-Object { New-Item -ItemType Directory -Path $_ | Out-Null }
-
-    # Création des fichiers
-    $files | ForEach-Object { New-Item -ItemType File -Path $_ | Out-Null }
-
-    # Contenu de base pour main.menu.json
-    Set-Content (Join-Path $base "config\main.menu.json") ((@{
+    $mainMenu = [ordered]@{
         title    = "~~ $name ~~"
         subtitle = "Que souhaitez-vous faire ?"
         color    = "White"
+        mode     = "select"
         options  = @(
-            @{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray" }
+            [ordered]@{ key = "A"; label = "Apps"; command = "Start-AppsMenu"; color = "White" }
+            [ordered]@{ key = "D"; label = "Apps au démarrage"; command = "Start-AppsStartupMenu"; color = "White" }
+            [ordered]@{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray" }
         )
-    }) | ConvertTo-Json -Depth 5)
+    } | ConvertTo-Json -Depth 5
+
+    # Contenu minimal : chemin relatif au profil -> lignes
+    $files = [ordered]@{
+        "core.txt"             = @("# Modules core a charger (un par ligne, dans l'ordre de chargement)", "menu", "apps", "welcome")
+        "app.txt"              = @("# Applications a charger (une par ligne) ; menu principal : « Apps au démarrage »")
+        "config/variables.ps1" = @('$global:default_location = $HOME')
+        "config/functions.ps1" = @("# Fonctions du profil")
+        "config/alias.ps1"     = @("# Alias du profil")
+        "config/logo.ps1"      = @("# Logo du profil")
+        "config/welcome.ps1"   = @('# Write-Host "  Tapez mm pour ouvrir le menu." -ForegroundColor DarkGray')
+        "config/main.menu.json" = @($mainMenu)
+    }
+    foreach ($file in $files.Keys) {
+        Set-Content -LiteralPath (Join-Path $base $file) -Value $files[$file] -Encoding utf8NoBOM
+    }
 
     Write-Host ""
     Write-Host "  Profil '$name' créé !" -ForegroundColor Green

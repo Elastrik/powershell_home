@@ -2,6 +2,15 @@
 # modules  #
 ############
 
+# dependance app -> core economy (wallet, bag, merchant)
+if (-not ('Wallet' -as [type])) {
+    Write-Warning "app sailor : core economy requis (a placer dans core.txt)"
+    return
+}
+
+# catalogue de jeu et couleurs des rayons (enregistrement seul, sans acces base)
+Add-EconomyCatalog -Name 'sailor' -Path $global:sailor_catalog_path -CategoryColors @{ sailor = 'White'; bigfish = 'Cyan'; cargo = 'DarkYellow'; dock = 'Green'; shortcut = 'Magenta' }
+
 ### core
 # sailordb
 $sailordb_class = Join-Path $global:sailor_db_module_path "sailordb.ps1"
@@ -12,77 +21,33 @@ $global:sailor_db = $null
 $settings_class = Join-Path $global:sailor_settings_path "settings.ps1"
 . $settings_class
 
-# wallet
-$wallet_class = Join-Path $global:sailor_wallet_path "wallet.ps1"
-. $wallet_class
+# screen : aides des menus (avant dockMap, reef et les app)
+$screen_class = Join-Path $global:sailor_screen_path "screen.ps1"
+. $screen_class
 
-
-$global:sailor_wallet = $null
-
+# wallet (core economy ; enveloppe joueur)
 function Wallet() {
     [Fleet]::NotifyOnce()
 
-    [WalletRenderer]::RenderWallet()
+    Show-Wallet
 }
 
 
-# bag
-$bag_class = Join-Path $global:sailor_bag_path "bag.ps1"
-. $bag_class
-$global:sailor_bag = $null
+# bag (core economy ; enveloppe joueur)
 function Bag {
+    [Fleet]::NotifyOnce()
 
-
-    $bag = [Bag]::GetInstance()
-    
-
-    $renderer = [BagRenderer]::new()
-    $renderer.RenderBag($bag)
+    Show-Bag
 }
 
 
-# merchant
-$merchant_class = Join-Path $global:sailor_merchant_path "merchant.ps1"
-. $merchant_class
-
-$global:sailor_merchant = $null
+# merchant (core economy ; enveloppe joueur)
 function Merchant {
-    param([string]$App)
+    param([string]$Category)
 
-    $merchant = [Merchant]::GetInstance()
+    [Fleet]::NotifyOnce()
 
-    # Liste d'un rayon : boucle tant qu'un achat (choix numerique) est fait
-    $showShelf = {
-        param([string]$Category)
-        $menu = [Menu]::new($merchant.GetJsonMenu($Category))
-        $choice = $menu.Show()
-        while ($choice -match '^\d+$') {
-            $menu = [Menu]::new($merchant.GetJsonMenu($Category))
-            $choice = $menu.Show()
-        }
-    }
-
-    if ($App) {
-        & $showShelf $App
-        return
-    }
-
-    # Menu racine des rayons
-    do {
-        $menu = [Menu]::new($merchant.GetShelvesMenu())
-        $choice = $menu.Show()
-        if ($choice -eq '?') { [Merchant]::ShowHelp() }
-        if ($choice -match '^\d+$') {
-            if ($choice -eq "0") {
-                & $showShelf ""
-            }
-            else {
-                $cats = @($merchant.GetCategories())
-                $idx = [int]$choice - 1
-                if ($idx -ge 0 -and $idx -lt $cats.Count) { & $showShelf $cats[$idx].Name }  # 'divers' = categorie vide (NormCat)
-            }
-        }
-    } while ($choice -match '^\d+$' -or $choice -eq '?')
+    Show-Merchant -Category $Category
 }
 
 # dock
@@ -90,7 +55,7 @@ $dock_class = Join-Path $global:sailor_dock_path "dockMap.ps1"
 . $dock_class
 
 function Dock {
-    [DockMapRenderer]::RenderDockMap()
+    [DockMapMenu]::Show()
 }
 
 # fleet (apres dockMap et wallet)
@@ -98,6 +63,11 @@ $fleet_class = Join-Path $global:sailor_fleet_path "fleet.ps1"
 . $fleet_class
 $global:sailor_fleet = $null
 $global:sailor_fleet_notified = $false
+
+# dependance app -> core scheduler (job de flotte) : avertissement seul, le reste du jeu fonctionne
+if (-not [Fleet]::HasScheduler()) {
+    Write-Warning "app sailor : core scheduler requis, la flotte n'avance pas seule. Pour corriger : $([Fleet]::SchedulerHint())."
+}
 
 # reef / Briseroc (apres bag, wallet, dockMap, fleet)
 $reef_class = Join-Path $global:sailor_reef_path "reef.ps1"
@@ -113,15 +83,13 @@ function Reef {
         Start-Sleep -Milliseconds 800
         return
     }
-    # boucle : on peut briser plusieurs recifs a la suite
-    do {
-        $choice = [Menu]::new([ReefMenu]::Menu()).Show()
-    } while ($choice -match '^\d+$' -and [Reef]::Count((Get-Location).Path) -gt 0)
+
+    [ReefMenu]::Run()
 }
 
 function setDock {
   
-    if (-not [Bag]::GetInstance().CanSetDock()) {
+    if (-not [Bag]::GetInstance().HasFlag('CanSetDock')) {
         Write-Host "Vous ne pouvez pas poser de port pour le moment (verrouillé)." -ForegroundColor Red
         return
     }
@@ -187,4 +155,19 @@ function chantier {
 function sailor {
     [Fleet]::NotifyOnce()
     [SailorMenu]::Run()
+}
+
+# Exempter le repertoire des logs du scheduler (chemin potentiellement sous un depot git)
+# Ajoute le chemin courant ET le chemin par defaut (migration eventuelle vers un chemin hors-repo)
+if ('FleetGuard' -as [type]) {
+    $_sched_paths = @(
+        [string]$global:scheduler_logs,
+        (Join-Path $global:persistent_data "scheduler/logs")
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+    foreach ($_sp in $_sched_paths) {
+        if ([FleetGuard]::AllowedOverride -notcontains $_sp) {
+            [FleetGuard]::AllowedOverride += $_sp
+        }
+    }
+    Remove-Variable _sched_paths, _sp -ErrorAction SilentlyContinue
 }

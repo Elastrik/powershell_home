@@ -1,0 +1,17 @@
+{
+  "label": "Sailor",
+  "requires": ["menu", "database", "economy", "scheduler"],
+  "onDisable": "disable.ps1",
+  "entries": [
+    { "key": "S", "label": "Sailor", "command": "sailor" },
+    { "key": "F", "label": "BigFish — gestion des fichiers", "command": "bigfish" },
+    { "key": "C", "label": "Cargo — transport de fichiers", "command": "cargo" },
+    { "key": "R", "label": "Shortcut — raccourcis", "command": "shortcut" },
+    { "key": "H", "label": "Chantier — flotte", "command": "chantier" },
+    { "key": "D", "label": "Dock — ports", "command": "Dock" },
+    { "key": "E", "label": "Reef — récifs", "command": "Reef" },
+    { "key": "W", "label": "Wallet", "command": "Wallet" },
+    { "key": "B", "label": "Bag — sac", "command": "Bag" },
+    { "key": "A", "label": "Merchant — marchand", "command": "Merchant" }
+  ]
+}

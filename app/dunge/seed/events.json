@@ -1,0 +1,10 @@
+{
+  "events": [
+    { "key": "fountain",  "label": "Fontaine de cache",  "text": "une eau fraîche coule d'un tampon.",     "weight": 20, "minDepth": 0, "outcome": { "type": "heal", "pct": 40 } },
+    { "key": "chest",     "label": "Coffre",             "text": "un coffre traîne dans un coin.",         "weight": 25, "minDepth": 0, "outcome": { "type": "chest", "mimicChance": 0.2 } },
+    { "key": "altar",     "label": "Autel du checksum",  "text": "il réclame une part de vous.",           "weight": 10, "minDepth": 2, "outcome": { "type": "altar", "hpMaxCost": 10, "rarity": 3 } },
+    { "key": "lost_coin", "label": "Pièce perdue",       "text": "quelque chose brille entre deux blocs.", "weight": 15, "minDepth": 0, "outcome": { "type": "yen", "amount": 25 } },
+    { "key": "trap",      "label": "Piège d'écrasement", "text": "une dalle vous écrase le pied.",         "weight": 15, "minDepth": 0, "outcome": { "type": "trap", "pct": 15 } },
+    { "key": "wanderer",  "label": "Voyageur",           "text": "il propose de partager ses réserves.",   "weight": 15, "minDepth": 0, "outcome": { "type": "wanderer", "octets": 30, "item": "potion" } }
+  ]
+}

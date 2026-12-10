@@ -68,23 +68,50 @@ Class Cargo {
             "deliver" { $this.Deliver() }
             "sail" { $this.Sail($param[1]) }
             "list" { $this.List() }
-            "gear" { [EquipmentRenderer]::Render('cargo') }
+            "gear" { Show-Equipment -App cargo }
             "help" { [CargoRenderer]::RenderHelp() }
             "sailtodock" { $this.SailToDock($param[1]) }
             "loadmatching" { $this.LoadMatching($param[1]) }
             "loadfilter" { $this.LoadMatching((Read-Host "Motif (ex. *.pdf)")) }
 
-            default { 
-                [CargoRenderer]::RenderMainMenu()
-            }
+            default { $this.Run('main') }
         }
     }
+
+    # boucle d'ecrans : les options positionnent l'ecran suivant ([CargoMenu]::Go) puis font "exit"
+    [void] Run([string] $start) {
+        [CargoMenu]::Go($start)
+        $from = 'main'   # ecran d'origine du manifeste et de l'aide
+        while ($global:sailor_cargo_screen -ne 'quit') {
+            $screen = $global:sailor_cargo_screen
+            $json = switch ($screen) {
+                'sailing' { [CargoMenu]::GetSailingMenu() }
+                'docks' { [CargoMenu]::GetDocksMenu() }
+                'loading' { [CargoMenu]::GetLoadingMenu() }
+                'manifest' { [CargoMenu]::GetManifestMenu($from) }
+                'help' { [CargoMenu]::GetHelpMenu($from) }
+                'port' { [DockMenu]::main() }
+                default { [CargoMenu]::GetMainMenu() }
+            }
+            $menu = [Menu]::New($json)
+            $choice = $menu.Show()
+            if ([SailorScreen]::BadNumber($menu, $choice)) { [CargoMenu]::Go($screen) }
+            elseif ($screen -eq 'port') {
+                # DockMenu ne connait pas cargo : sa cle decide de la suite
+                if ($choice -eq 'Q') { [CargoMenu]::Go('quit') }
+                else { [CargoMenu]::Go('sailing') }
+            }
+            if ($global:sailor_cargo_screen -ne $screen) { $from = $screen }
+        }
+        $global:sailor_cargo_screen = $null
+    }
+
     [void] SailToDock([string] $dest) {
         if (-not [Bag]::GetInstance().HasFlag('CanSailToDock')) {
             Write-Host "[Cargo] Boussole de port requise (CanSailToDock)" -ForegroundColor Red
         }
         elseif (-not $dest) {
-            [CargoRenderer]::RenderDocksMenu()
+            $this.Run('docks')
         }
         else {
             $this.cargoShip.SailToDock($dest)
@@ -145,7 +172,7 @@ Class Cargo {
         $wallet = [Wallet]::GetInstance()
         # debug
         # write-host "[Cargo] Deliver() wallet loaded - value : $($wallet.Valeur)" -ForegroundColor Yellow
-        [CargoRenderer]::RenderManifest()
+        [Menu]::WriteBody([CargoMenu]::ManifestScreenLines())
 
         Write-Host "Voulez vous déplacer ces ficheirs vers le répertoire : " -ForegroundColor Yellow
         Write-Host "$((Get-Location).Path) ? " -ForegroundColor Yellow
@@ -157,17 +184,14 @@ Class Cargo {
             # modes exclusifs : move (defaut) / zip (CanCompress) / copy (CanSmuggle)
             $bag = [Bag]::GetInstance()
             $mode = 'move'
-            $canZip = $bag.HasFlag('CanCompress')
-            $canCopy = $bag.HasFlag('CanSmuggle')
-            if ($canZip -or $canCopy) {
-                $choices = "[M]ove"
-                if ($canZip) { $choices += " / [Z]ip (+20 %)" }
-                if ($canCopy) { $choices += " / [C]opie (gain ÷ 2)" }
-                $answer = Read-Host "Mode de livraison $($choices)"
-                if ($canZip -and $answer -eq "z") { $mode = 'zip' }
-                elseif ($canCopy -and $answer -eq "c") { $mode = 'copy' }
+            if ($bag.HasFlag('CanCompress') -or $bag.HasFlag('CanSmuggle')) {
+                switch ([SailorScreen]::Choose([CargoMenu]::DeliveryModeMenu())) {
+                    'M' { $mode = 'move' }
+                    'Z' { $mode = 'zip' }
+                    'C' { $mode = 'copy' }
+                    default { return }
+                }
             }
-
             $valueDelivered = $this.cargoShip.Deliver($mode)
             $wallet.addValue($valueDelivered)
 
@@ -554,13 +578,105 @@ Class CargoShip {
 
     
 
-# Class [CargoMenu] : 
-# - static [String] GetMainMenu)([Cargo] $cargo) {}
-# - static [String] GetSailingMenu([Cargo] $cargo) {}
-# - static [String] GetLoadMenu([Cargo] $cargo) {}
-# 
+# Class [CargoMenu] : ecrans du menu cargo (JSON + lignes body)
 
 class CargoMenu {
+    static [string[]] $logoname = @(
+        " ██████╗ █████╗ ██████╗  ██████╗  ██████╗ "
+        "██╔════╝██╔══██╗██╔══██╗██╔════╝ ██╔═══██╗"
+        "██║     ███████║██████╔╝██║  ███╗██║   ██║"
+        "██║     ██╔══██║██╔══██╗██║   ██║██║   ██║"
+        "╚██████╗██║  ██║██║  ██║╚██████╔╝╚██████╔╝"
+        " ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ "
+    )
+    static [string[]] $logoColor = @("White", "Gray", "DarkGray", "DarkGray", "DarkRed", "DarkRed")
+
+    # Positionne l'ecran suivant de la boucle Cargo.Run
+    static [void] Go([string] $screen) {
+        $global:sailor_cargo_screen = $screen
+    }
+
+    # commandes d'une option : action eventuelle, ecran suivant ('' : inchange), sortie du menu
+    static [string[]] Then([string] $action, [string] $screen) {
+        $commands = @()
+        if ($action) { $commands += $action }
+        if ($screen) { $commands += "[CargoMenu]::Go('$screen')" }
+        return $commands + 'exit'
+    }
+
+    static [hashtable] Back([string] $label, [string] $screen) {
+        $option = [SailorScreen]::Back($label)
+        $option.command = [CargoMenu]::Then('', $screen)
+        return $option
+    }
+
+    # logo, [solde,] cale, prix du petrole, equipement
+    static [object[]] HeaderLines([bool] $withWallet) {
+        $ship = [Cargo]::GetInstance().cargoShip
+        $lines = @()
+        for ($i = 0; $i -lt [CargoMenu]::logoname.Length; $i++) {
+            $lines += @{ text = [CargoMenu]::logoname[$i]; color = [CargoMenu]::logoColor[$i] }
+        }
+        if ($withWallet) {
+            $lines += ''
+            $lines += [SailorScreen]::WalletLines()
+        }
+        $lines += ''
+        $lines += @{ text = "Cargoship Payload [$($ship.payload.count)/$($ship.GetCapacity())]"; color = 'DarkGray' }
+        $lines += @{ text = "~ Oil Price : $([CargoPrices]::getOilPrice())"; color = 'DarkGray' }
+        $lines += [SailorScreen]::EquipmentLines('cargo')
+        return $lines
+    }
+
+    # lignes du manifeste (cargo : $raw = $false ; cale de bateau : $raw = $true, sans bonus)
+    static [object[]] ManifestLines([object[]] $parcels, [bool] $raw, [string] $emptyMessage) {
+        $devise = [Wallet]::GetInstance().devise
+        $totalPrice = 0
+        $lines = @('', @{ text = '~~ [MANIFESTE DE CHARGEMENT] ~~ '; color = 'Magenta' })
+        if ($parcels.Count -eq 0 -and $emptyMessage -ne '') {
+            $lines += @{ text = " $emptyMessage"; color = 'DarkGray' }
+        }
+        foreach ($parcel in $parcels) {
+            if ($raw) { $transport = [int][Math]::Round($parcel.price + $parcel.GetRoutePart()) }
+            else { $transport = $parcel.getTransportPrice() }
+            $lines += @{ segments = @(
+                    @{ text = '> '; color = 'DarkMagenta' }
+                    @{ text = "[$($parcel.filename)]("; color = 'DarkYellow' }
+                    @{ text = "$($parcel.price)$($devise)"; color = 'Yellow' }
+                    @{ text = ')/Routes '; color = 'DarkMagenta' }
+                    @{ text = "$($parcel.route)"; color = 'Yellow' }
+                    @{ text = ' -> '; color = 'DarkMagenta' }
+                    @{ text = "$transport$devise"; color = 'White' }
+                    @{ text = '-[Origine: '; color = 'Magenta' }
+                    @{ text = $parcel.startLocation; color = 'Gray' }
+                    @{ text = ']'; color = 'Magenta' }
+                ) }
+
+            if (-not $raw) {
+                $estimate = $parcel.EstimateBonus()
+                $estimateLabel = "prime de route"
+                if ([DockMap]::isDock((Get-Location).Path)) { $estimateLabel += " + port" }
+                $lines += @{ segments = @(
+                        @{ text = ">  bonus estimé ($($estimateLabel)) : "; color = 'DarkMagenta' }
+                        @{ text = "+$($estimate)$($devise)"; color = 'Green' }
+                    ) }
+            }
+
+            $totalPrice += $transport
+        }
+        $lines += @{ text = '~~ [FIN DU MANIFESTE] ~~ '; color = 'Magenta' }
+        $lines += @{ segments = @(
+                @{ text = '> Total : '; color = 'DarkRed' }
+                @{ text = "$totalPrice$devise".PadLeft(5, ' '); color = 'White' }
+            ) }
+        return $lines
+    }
+
+    # entete + manifeste de la cale (ecran manifeste et livraison)
+    static [object[]] ManifestScreenLines() {
+        $payload = @([Cargo]::GetInstance().cargoShip.payload)
+        return [CargoMenu]::HeaderLines($false) + [CargoMenu]::ManifestLines($payload, $false, '')
+    }
 
     # dossier courant ; prefixe EN_CHANTIER_ devant le nom du dossier s'il est en chantier (affichage seul)
     static [string] LocationLabel() {
@@ -572,478 +688,240 @@ class CargoMenu {
         return $label
     }
 
-    static [String] GetMainMenu() {
-
+    static [string] GetMainMenu() {
         $cargo = [Cargo]::GetInstance()
 
-        $menu = @{
-            title    = "~~ CARGO MENU PRINCIPAL~~"
-            subtitle = "Transport de fichier - "
-            color    = "DarkGray"
-            options  = @()
-        }
-        $options = @{
-            key     = 'N'
-            label   = "Naviguer"
-            # command = "[Menu]::New([BigFishMenu]::SailingMenu()).show()"
-            command = @("exit", "[CargoRenderer]::RenderSailingMenu()")
-            color   = "White"
-        }
-        $menu.options += $options
-
-        $options = @{
-            key     = "C"
-            label   = "Charger"
-            command = @("exit", "[CargoRenderer]::RenderLoadingMenu()")
-            color   = "Yellow"
-        }
-        $menu.options += $options
-
-        $options = @{
-            key     = "L"
-            label   = "Manifeste de chargement"
-            command = @("exit", "[CargoRenderer]::RenderManifest()", "[CargoRenderer]::RenderMainMenu()")
-            color   = "White"
-        }
-        $menu.options += $options
+        $options = @(
+            @{ key = 'N'; label = "Naviguer"; command = [CargoMenu]::Then('', 'sailing'); color = "White" }
+            @{ key = 'C'; label = "Charger"; command = [CargoMenu]::Then('', 'loading'); color = "Yellow" }
+            @{ key = 'L'; label = "Manifeste de chargement"; command = [CargoMenu]::Then('', 'manifest'); color = "White" }
+        )
 
         if ($cargo.cargoShip.payload.count -gt 0) {
-            $options = @{
-                key     = "D"
-                label   = "Décharger"
-                command = @("exit", "cargo deliver", "[CargoRenderer]::RenderMainMenu()")
-                color   = "DarkYellow"
-            }
-            $menu.options += $options
+            $options += [CargoMenu]::DeliverOption()
         }
 
-        $options = @{
-            key     = "?"
-            label   = "Aide"
-            command = @("exit", "[CargoMenu]::ShowHelp()", "[CargoRenderer]::RenderMainMenu()")
-            color   = "Cyan"
-        }
-        $menu.options += $options
+        $options += @{ key = '?'; label = "Aide"; command = [CargoMenu]::Then('', 'help'); color = "Cyan" }
+        $options += [CargoMenu]::Back('Quitter', 'quit')
 
-        $options = @{
-            key      = "*"
-            label    = "Quitter CARGO (autre touche)"
-            command  = "exit"
-            color    = "Gray"
-            catchAll = $true
-        }
-        $menu.options += $options
-
-
-
-        return $menu | ConvertTo-Json -Depth 5
+        return [SailorScreen]::Json("~~ CARGO MENU PRINCIPAL~~", "Transport de fichier - ", "DarkGray", $options, [CargoMenu]::HeaderLines($true))
     }
 
-    static [void] ShowHelp() {
-        Write-Host ""
-        Write-Host "~~ AIDE CARGO ~~" -ForegroundColor Cyan
-        Write-Host "Principe : charger des fichiers (colis), naviguer vers un autre dossier, puis decharger."
-        Write-Host "Le fichier est deplace dans le dossier courant et paye selon la distance."
-        Write-Host "Touches : N naviguer, C charger, R briser un récif, L manifeste, D decharger (si la cale n'est pas vide)."
-        [CargoRenderer]::RenderHelp()
-        Read-Host 'Entree pour continuer' | Out-Null
+    static [hashtable] DeliverOption() {
+        $commands = @('cargo deliver', '[SailorScreen]::Pause()') + [CargoMenu]::Then('', 'main')
+        return @{ key = 'D'; label = "Décharger"; command = $commands; color = "DarkYellow" }
     }
-    static [String] GetSailingMenu() {
+
+    static [string] GetSailingMenu() {
         $cargo = [Cargo]::GetInstance()
-
-        $menu = @{
-            title    = "~~ CARGO MENU NAVIGATION ~~ "
-            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
-            color    = "DarkGray"
-            options  = @()
-        }
+        $options = @()
         $optionKey = 1
 
-        if ([Bag]::GetInstance().CanShowMap()) {
-            $options = @{
-                key     = "M"
-                label   = "Afficher la carte"
-                command = "dock"
-                color   = "DarkYellow"
-            }
-            $menu.options += $options
+        if ([Bag]::GetInstance().HasFlag('CanShowMap')) {
+            $options += @{ key = "M"; label = "Afficher la carte"; command = [CargoMenu]::Then('dock', ''); color = "DarkYellow" }
         }
         else {
-            $menu.options += [Merchant]::LockedOption('CanShowMap', 'Afficher la carte', 'M')
+            $options += [Merchant]::LockedOption('CanShowMap', 'Afficher la carte', 'M')
         }
 
         if ([Bag]::GetInstance().HasFlag('CanSailToDock')) {
-            $options = @{
-                key     = "G"
-                label   = "Boussole : naviguer vers un port"
-                command = @("exit", "[CargoRenderer]::RenderDocksMenu()")
-                color   = "Cyan"
-            }
-            $menu.options += $options
+            $options += @{ key = "G"; label = "Boussole : naviguer vers un port"; command = [CargoMenu]::Then('', 'docks'); color = "Cyan" }
         }
         else {
-            $menu.options += [Merchant]::LockedOption('CanSailToDock', 'Naviguer vers un port', 'G')
+            $options += [Merchant]::LockedOption('CanSailToDock', 'Naviguer vers un port', 'G')
         }
 
-        $options = @{
-            key     = "B"
-            label   = "Demi-tour (..)"
-            command = @("set-Location ..", "exit", "[CargoRenderer]::RenderSailingMenu()")
-            color   = "Blue"
-        }
-        $menu.options += $options
+        $options += @{ key = "B"; label = "Demi-tour (..)"; command = [CargoMenu]::Then('Set-Location ..', ''); color = "Blue" }
 
-        
+        # a la racine d'un lecteur : une option par autre lecteur FileSystem pret (route comptee par Sail)
+        $curPath = (Get-Location).Path
+        if ($curPath -match '^[A-Za-z]:\\?$') {
+            $curDrive = $curPath.Substring(0, 1).ToUpper()
+            foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+                if (-not $d.IsReady) { continue }
+                $letter = $d.Name.Substring(0, 1).ToUpper()
+                if ($letter -eq $curDrive) { continue }
+                $options += @{
+                    key     = "$($letter):"
+                    label   = "Lecteur $($d.Name)"
+                    command = [CargoMenu]::Then("cargo sail '$($d.Name)'", '')
+                    color   = "Blue"
+                }
+            }
+        }
+
         $detect = [Reef]::CanDetect()
-        Get-ChildItem -Directory | ForEach-Object {
-
-            $location = $_.FullName
+        foreach ($dir in @(Get-ChildItem -Directory)) {
+            $location = $dir.FullName
             if ([DockMap]::isDock($location)) {
-                $label = "$($_.Name) [PORT]"
+                $label = "$($dir.Name) [PORT]"
                 $color = "Green"
             }
             elseif ($detect -and [Reef]::IsReef($location)) {
-                $label = "$($_.Name) [RÉCIF]"
+                $label = "$($dir.Name) [RÉCIF]"
                 $color = "DarkCyan"
             }
             else {
-                $label = $_.Name
+                $label = $dir.Name
                 $color = "Blue"
             }
-            $options = @{
+            $options += @{
                 key     = ($optionKey++).toString()
                 label   = $label
-                command = @("cargo sail '$($location.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderSailingMenu()")
+                command = [CargoMenu]::Then("cargo sail '$($location.Replace("'", "''"))'", '')
                 color   = $color
             }
+        }
 
-            $menu.options += $options
-        }   
-
-        
-        # write-host " is dock ? $((Get-Location).Path)"
-        $location = "$((Get-Location).Path)"
-        $isDock = ([DockMap]::isDock($location) )
-        if ($isDock) {
-            $options = @{
-                key     = "P"
-                label   = "Aller au port"
-                command = @("exit", "[Menu]::New([DockMenu]::Main()).show()")
-                color   = "Green"
-            }
-            $menu.options += $options
+        if ([DockMap]::isDock((Get-Location).Path)) {
+            $options += @{ key = "P"; label = "Aller au port"; command = [CargoMenu]::Then('', 'port'); color = "Green" }
+        }
+        elseif ([Bag]::GetInstance().HasFlag('CanSetDock')) {
+            $options += @{ key = "S"; label = "Poser un quai d'appoint"; command = [CargoMenu]::Then('setdock', ''); color = "DarkGreen" }
         }
         else {
-            if ([Bag]::GetInstance().CanSetDock()) {
-                $options = @{
-                    key     = "S"
-                    label   = "Poser un quai d'appoint"
-                    command = @("setdock", "exit", "[CargoRenderer]::RenderSailingMenu()")
-                    color   = "DarkGreen"
-                }
-                $menu.options += $options
-            }
-            else {
-                $menu.options += [Merchant]::LockedOption('CanSetDock', "Poser un quai d'appoint", 'S')
-            }
+            $options += [Merchant]::LockedOption('CanSetDock', "Poser un quai d'appoint", 'S')
         }
 
         if ($detect) {
             $nbReefs = [Reef]::Count((Get-Location).Path)
             if ($nbReefs -gt 0) {
-                $menu.options += @{
-                    key     = "R"
-                    label   = "Briser un récif ($nbReefs)"
-                    command = @("exit", "Reef", "[CargoRenderer]::RenderSailingMenu()")
-                    color   = "DarkCyan"
-                }
+                $options += @{ key = "R"; label = "Briser un récif ($nbReefs)"; command = [CargoMenu]::Then('Reef', ''); color = "DarkCyan" }
             }
         }
         else {
-            $menu.options += [Merchant]::LockedOption('CanBreakReefs', 'Briser un récif', 'R')
+            $options += [Merchant]::LockedOption('CanBreakReefs', 'Briser un récif', 'R')
         }
 
-        $options = @{
-            key     = "C"
-            label   = "Charger"
-            command = @("exit", "[CargoRenderer]::RenderLoadingMenu()")
-            color   = "Yellow"
-        }
-        $menu.options += $options
-
-        $options = @{
-            key     = "L"
-            label   = "Manifeste de chargement"
-            command = @("exit", "[CargoRenderer]::RenderManifest()", "[CargoRenderer]::RenderMainMenu()")
-            color   = "White"
-        }
-        $menu.options += $options
+        $options += @{ key = "C"; label = "Charger"; command = [CargoMenu]::Then('', 'loading'); color = "Yellow" }
+        $options += @{ key = "L"; label = "Manifeste de chargement"; command = [CargoMenu]::Then('', 'manifest'); color = "White" }
 
         if ($cargo.cargoShip.payload.count -gt 0) {
-            $options = @{
-                key     = "D"
-                label   = "Décharger"
-                command = @("exit", "cargo deliver", "[CargoRenderer]::RenderMainMenu()")
-                color   = "DarkYellow"
-            }
-            $menu.options += $options
+            $options += [CargoMenu]::DeliverOption()
         }
-        $options = @{
-            key      = "*"
-            label    = "Menu Principal (autre touche)"
-            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color    = "Gray"
-            catchAll = $true
-        }
-        $menu.options += $options
-        
-        return $menu | ConvertTo-Json -Depth 5
+        $options += [CargoMenu]::Back('Menu principal', 'main')
+
+        return [SailorScreen]::Json("~~ CARGO MENU NAVIGATION ~~ ", "Emplacement : $([CargoMenu]::LocationLabel())", "DarkGray", $options, [CargoMenu]::HeaderLines($false))
     }
 
-    static [String] GetDocksMenu() {
+    static [string] GetDocksMenu() {
         if ($null -eq [DockMap]::dockLocations) { [DockMap]::init() }
 
-        $menu = @{
-            title    = "~~ CARGO BOUSSOLE - PORTS ~~ "
-            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
-            color    = "DarkGray"
-            options  = @()
-        }
+        $options = @()
         $optionKey = 1
         foreach ($dock in @([DockMap]::dockLocations)) {
             if ($dock) {
-                $options = @{
+                $options += @{
                     key     = ($optionKey++).toString()
                     label   = $dock
-                    command = @("cargo sailtodock '$($dock.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderSailingMenu()")
+                    command = [CargoMenu]::Then("cargo sailtodock '$($dock.Replace("'", "''"))'", 'sailing')
                     color   = "Green"
                 }
-                $menu.options += $options
             }
         }
-        $options = @{
-            key      = "*"
-            label    = "Retour navigation (autre touche)"
-            command  = @("exit", "[CargoRenderer]::RenderSailingMenu()")
-            color    = "Gray"
-            catchAll = $true
-        }
-        $menu.options += $options
+        $options += [CargoMenu]::Back('Retour navigation', 'sailing')
 
-        return $menu | ConvertTo-Json -Depth 5
+        return [SailorScreen]::Json("~~ CARGO BOUSSOLE - PORTS ~~ ", "Emplacement : $([CargoMenu]::LocationLabel())", "DarkGray", $options, [CargoMenu]::HeaderLines($false))
     }
 
-    static [String] GetLoadingMenu() {
+    static [string] GetLoadingMenu() {
         $cargo = [Cargo]::GetInstance()
         $capacity = $cargo.cargoShip.GetCapacity()
         $loadcount = $cargo.cargoShip.payload.count
 
-        $menu = @{
-            title    = "~~ CARGO MENU DE CHARGEMENT ~~ "
-            subtitle = "Emplacement : $([CargoMenu]::LocationLabel())"
-            color    = "DarkRed"
-            options  = @()
-        }
+        $options = @()
         $optionKey = 1
 
-        Get-ChildItem -File | ForEach-Object {
+        foreach ($file in @(Get-ChildItem -File)) {
 
-            # debug
-            # write-Host "SailingMenu - Listing " : $_.Name
-         
             # Cas classique
-            $label = $_.Name
+            $label = $file.Name
             $color = "DarkYellow"
-            $command = @("cargo load '$($label.Replace("'", "''"))'", "exit", "[CargoRenderer]::RenderLoadingMenu()")
+            $action = "cargo load '$($label.Replace("'", "''"))'"
 
-            # Cas plus de place 
+            # Cas plus de place
             if ($loadcount -ge $capacity) {
-                $command = @( "exit", "[CargoRenderer]::RenderLoadingMenu()")
+                $action = ''
                 $color = 'Red'
                 $label = "$($label) - plus de place"
             }
-            else {
-                if ($cargo.cargoShip.isLoaded($_.Name)) {
-
-                    # cas deja chargé
-                    $command = @( "exit", "[CargoRenderer]::RenderLoadingMenu()")
-                    $color = 'Green'
-                    $label = "$($label) - Deja chargé"
-                }
+            elseif ($cargo.cargoShip.isLoaded($file.Name)) {
+                # cas deja chargé
+                $action = ''
+                $color = 'Green'
+                $label = "$($label) - Deja chargé"
             }
 
-            $options = @{
+            $options += @{
                 key     = ($optionKey++).toString()
                 label   = $label
-                command = $command
+                command = [CargoMenu]::Then($action, '')
                 color   = $color
             }
-            $menu.options += $options
         }
 
         if ([Bag]::GetInstance().HasFlag('CanBulkLoad')) {
-            $options = @{
-                key     = "A"
-                label   = "Tout charger"
-                command = @("cargo loadmatching '*'", "exit", "[CargoRenderer]::RenderLoadingMenu()")
-                color   = "Yellow"
-            }
-            $menu.options += $options
-
-            $options = @{
-                key     = "F"
-                label   = "Charger par filtre"
-                command = @("cargo loadfilter", "exit", "[CargoRenderer]::RenderLoadingMenu()")
-                color   = "Yellow"
-            }
-            $menu.options += $options
+            $options += @{ key = "A"; label = "Tout charger"; command = [CargoMenu]::Then("cargo loadmatching '*'", ''); color = "Yellow" }
+            $options += @{ key = "F"; label = "Charger par filtre"; command = [CargoMenu]::Then('cargo loadfilter', ''); color = "Yellow" }
         }
         else {
-            $menu.options += [Merchant]::LockedOption('CanBulkLoad', 'Tout charger', 'A')
-            $menu.options += [Merchant]::LockedOption('CanBulkLoad', 'Charger par filtre', 'F')
+            $options += [Merchant]::LockedOption('CanBulkLoad', 'Tout charger', 'A')
+            $options += [Merchant]::LockedOption('CanBulkLoad', 'Charger par filtre', 'F')
         }
 
-        $options = @{
-            key      = "*"
-            label    = "Menu Principal (autre touche)"
-            command  = @("exit", "[CargoRenderer]::RenderMainMenu()")
-            color    = "Gray"
-            catchAll = $true
-        }
-        $menu.options += $options
-        
-        return $menu | ConvertTo-Json -Depth 5
+        $options += [CargoMenu]::Back('Menu principal', 'main')
+
+        return [SailorScreen]::Json("~~ CARGO MENU DE CHARGEMENT ~~ ", "Emplacement : $([CargoMenu]::LocationLabel())", "DarkRed", $options, [CargoMenu]::HeaderLines($false))
+    }
+
+    static [string] GetManifestMenu([string] $from) {
+        return [SailorScreen]::Json("~~ CARGO MANIFESTE ~~", "Emplacement : $([CargoMenu]::LocationLabel())", "DarkGray", @([CargoMenu]::Back('Retour', $from)), [CargoMenu]::ManifestScreenLines())
+    }
+
+    static [string] GetHelpMenu([string] $from) {
+        $lines = @(
+            "Principe : charger des fichiers (colis), naviguer vers un autre dossier, puis decharger."
+            "Le fichier est deplace dans le dossier courant et paye selon la distance."
+            "Touches : N naviguer, C charger, R briser un récif, L manifeste, D decharger (si la cale n'est pas vide)."
+        ) + [CargoRenderer]::HelpLines()
+        return [SailorScreen]::Json("~~ AIDE CARGO ~~", "Aide", "Cyan", @([CargoMenu]::Back('Retour', $from)), $lines)
+    }
+
+    # mode de livraison (Q : pas de livraison)
+    static [string] DeliveryModeMenu() {
+        $bag = [Bag]::GetInstance()
+        $options = @(@{ key = 'M'; label = 'Move'; command = 'exit'; color = 'White' })
+        if ($bag.HasFlag('CanCompress')) { $options += @{ key = 'Z'; label = 'Zip (+20 %)'; command = 'exit'; color = 'Green' } }
+        if ($bag.HasFlag('CanSmuggle')) { $options += @{ key = 'C'; label = 'Copie (gain ÷ 2)'; command = 'exit'; color = 'Yellow' } }
+        $options += [SailorScreen]::Back('Annuler')
+        return [SailorScreen]::Json('~~ MODE DE LIVRAISON ~~', 'Choisir le mode de livraison', 'Cyan', $options, @())
     }
 }
 
-# Class [CargoRenderer] : 
-#   RenderLogo()
-#   RenderHeader()
-#   RenderCargo() 
-#   RenderCargoLoad()
+# Class [CargoRenderer] : aide console (cargo help)
 
-Class CargoRenderer {
-    static [String[]] $logoname = @(
-        " ██████╗ █████╗ ██████╗  ██████╗  ██████╗ "
-        "██╔════╝██╔══██╗██╔══██╗██╔════╝ ██╔═══██╗"
-        "██║     ███████║██████╔╝██║  ███╗██║   ██║"
-        "██║     ██╔══██║██╔══██╗██║   ██║██║   ██║"
-        "╚██████╗██║  ██║██║  ██║╚██████╔╝╚██████╔╝"
-        " ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ "
-    )
-    static [String[]] $logoColor = @("White", "Gray", "DarkGray", "DarkGray", "DarkRed", "DarkRed")
+class CargoRenderer {
 
-    static [void] RenderLogo() {
-        write-host ""
-        for ($i = 0; $i -lt [CargoRenderer]::logoname.Length; $i++) {
-            Write-Host "$([CargoRenderer]::logoname[$i])" -ForegroundColor "$([CargoRenderer]::logoColor[$i])"
-        }
-    }
-    static [void] RenderCargoshipInfo() {
-        write-host "_______________________________________________________" -ForegroundColor DarkGray
-        write-host "█                                                     █" -ForegroundColor DarkGray
-        $cargo = [Cargo]::GetInstance()
-        $payload_count = $cargo.cargoShip.payload.count
-        $capacity = $cargo.cargoShip.GetCapacity()
-        $payload_label = "Cargoship Payload [$($payload_count)/$($capacity)]" 
-        Write-host "█ $($payload_label.PadRight(51,' ')) █"  -ForegroundColor DarkGray
-
-        Write-host "█ ~ Oil Price : $(([String] [CargoPrices]::getOilPrice()).PadRight(5,' '))"   -ForegroundColor DarkGray -NoNewLine
-        write-host "                                 █" -ForegroundColor DarkGray
-        
-        write-host "█_____________________________________________________█" -ForegroundColor DarkGray
-
-        [EquipmentRenderer]::Render('cargo')
+    static [object[]] HelpLines() {
+        return @(
+            ''
+            @{ text = '~~ [AIDE CARGO] ~~'; color = 'Magenta' }
+            "cargo                      : menu principal"
+            "cargo load <fichier>       : charger un fichier"
+            "cargo loadmatching <motif> : charger par motif (ex. *.pdf) [Grue de chargement]"
+            "cargo loadfilter           : charger par filtre (saisie du motif) [Grue de chargement]"
+            "cargo sail <chemin>        : naviguer"
+            "cargo sailtodock [chemin]  : saut direct vers un port [Boussole de port]"
+            "cargo deliver              : livrer (zip [Conteneur compresseur], copie [Pavillon de contrebande])"
+            "cargo list                 : contenu de la cale"
+            "cargo gear                 : équipement actif"
+            "cargo help                 : cette aide"
+            "Bonus passifs : [Prime de route] [Contrat portuaire] [Assurance fret]"
+            ''
+        )
     }
 
     static [void] RenderHelp() {
-        Write-Host ""
-        Write-Host "~~ [AIDE CARGO] ~~" -ForegroundColor Magenta
-        Write-Host "cargo                      : menu principal"
-        Write-Host "cargo load <fichier>       : charger un fichier"
-        Write-Host "cargo loadmatching <motif> : charger par motif (ex. *.pdf) [Grue de chargement]"
-        Write-Host "cargo loadfilter           : charger par filtre (saisie du motif) [Grue de chargement]"
-        Write-Host "cargo sail <chemin>        : naviguer"
-        Write-Host "cargo sailtodock [chemin]  : saut direct vers un port [Boussole de port]"
-        Write-Host "cargo deliver              : livrer (zip [Conteneur compresseur], copie [Pavillon de contrebande])"
-        Write-Host "cargo list                 : contenu de la cale"
-        Write-Host "cargo gear                 : équipement actif"
-        Write-Host "cargo help                 : cette aide"
-        Write-Host "Bonus passifs : [Prime de route] [Contrat portuaire] [Assurance fret]"
-        Write-Host ""
+        [Menu]::WriteBody([CargoRenderer]::HelpLines())
     }
-
-    static [void] RenderDocksMenu() {
-        [CargoRenderer]::RenderLogo()
-        [CargoRenderer]::RenderCargoshipInfo()
-        [Menu]::New(
-            [CargoMenu]::GetDocksMenu()
-        ).show()
-    }
-    static [void] RenderMainMenu() {
-        
-        [CargoRenderer]::RenderLogo()
-        wallet
-        [CargoRenderer]::RenderCargoshipInfo()
-        [Menu]::New(
-            [CargoMenu]::GetMainMenu()
-        ).show()
-    }
-    static [void] RenderSailingMenu() {
-        [CargoRenderer]::RenderLogo()
-        [CargoRenderer]::RenderCargoshipInfo()
-        [Menu]::New(
-            [CargoMenu]::GetSailingMenu()
-        ).show()
-    }
-    static [void] RenderLoadingMenu() {
-        [CargoRenderer]::RenderLogo()
-        [CargoRenderer]::RenderCargoshipInfo()
-        [Menu]::New(
-            [CargoMenu]::GetLoadingMenu()
-        ).show()
-    }
-
-    static [void] RenderManifest() {
-        [CargoRenderer]::RenderLogo()
-        [CargoRenderer]::RenderCargoshipInfo()
-        
-        #  a faire - detail de tout ce qu'il y a dans le payload
-        $cargo = [Cargo]::GetInstance()
-        $devise = [Wallet]::GetInstance().devise 
-        $totalPrice = 0
-        Write-Host ""
-        Write-Host "~~ [MANIFESTE DE CHARGEMENT] ~~ " -ForegroundColor Magenta
-        $cargo.cargoShip.payload | ForEach-Object {
-            Write-Host "> " -ForegroundColor DarkMagenta -NoNewLine
-            Write-Host "[$($_.filename)](" -ForegroundColor DarkYellow  -NoNewLine
-            Write-Host "$(([String] $_.price).PadLeft(5,' '))$($devise)" -ForegroundColor Yellow -NoNewLine
-            Write-Host ") / Routes " -ForegroundColor DarkMagenta -NoNewLine
-            Write-Host "$(([String] $_.route).PadLeft(5,' '))" -ForegroundColor Yellow -NoNewLine
-            Write-Host " -> " -ForegroundColor DarkMagenta -NoNewline
-            Write-Host "$(([String]$_.getTransportPrice() + $devise).PadLeft(5,' '))" -ForegroundColor White 
-            
-            $estimate = $_.EstimateBonus()
-            $estimateLabel = "prime de route"
-            if ([DockMap]::isDock((Get-Location).Path)) { $estimateLabel += " + port" }
-            Write-Host ">  bonus estimé ($($estimateLabel)) : " -ForegroundColor DarkMagenta -NoNewLine
-            Write-Host "+$($estimate)$($devise)" -ForegroundColor Green
-
-            Write-Host ">  -[ Origine : " -ForegroundColor Magenta -NoNewLine
-            Write-Host " $($_.startLocation)" -ForegroundColor Gray -NoNewline
-            Write-Host " ]" -ForegroundColor Magenta
-            
-            Write-Host " "
-
-            $totalPrice += $_.getTransportPrice()
-
-        }
-        Write-Host "~~ [FIN DU MANIFESTE] ~~ " -ForegroundColor Magenta
-        Write-Host "> Total : " -ForegroundColor DarkRed -NoNewline
-        Write-Host "$(([String]$totalPrice + $devise).PadLeft(5,' '))" -ForegroundColor White 
-        Read-Host " "
-         
-
-    }
-
 }

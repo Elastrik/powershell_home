@@ -1,0 +1,7 @@
+{
+  "label": "Mémos",
+  "requires": ["menu", "database"],
+  "entries": [
+    { "key": "M", "label": "Mémos", "command": "memo" }
+  ]
+}
