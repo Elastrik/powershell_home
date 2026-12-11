@@ -1,0 +1,625 @@
+{
+  "Effects": {
+    "CanShowMap": {
+      "app": "sailor",
+      "label": "Carte des ports",
+      "format": "Liste les ports connus",
+      "kind": "flag"
+    },
+    "CanSetDock": {
+      "app": "sailor",
+      "label": "Établir un port",
+      "format": "Permet d'établir un port",
+      "kind": "flag"
+    },
+    "NetCapacity": {
+      "app": "bigfish",
+      "label": "Capacité du filet",
+      "format": "+{0} poisson(s)",
+      "short": "+{0} poisson(s) dans le filet",
+      "kind": "modifier",
+      "base": 1
+    },
+    "FishValueBonus": {
+      "app": "bigfish",
+      "label": "Valeur des poissons",
+      "format": "+{0} %",
+      "short": "+{0} % de valeur des poissons",
+      "kind": "modifier",
+      "max": 100
+    },
+    "DeepNetCapacity": {
+      "app": "bigfish",
+      "label": "Capacité en profondeur",
+      "format": "+{0} poisson(s) en pêche profonde",
+      "short": "+{0} poisson(s) en pêche profonde",
+      "kind": "modifier",
+      "requires": "CanGoDeep"
+    },
+    "CanGoDeep": {
+      "app": "bigfish",
+      "label": "Treuil",
+      "format": "Permet de pêcher dans les sous-dossiers",
+      "kind": "flag"
+    },
+    "CanFishByType": {
+      "app": "bigfish",
+      "label": "Pêche par type",
+      "format": "Permet de pêcher certains types de poisson",
+      "kind": "flag"
+    },
+    "CanScan": {
+      "app": "bigfish",
+      "label": "Détecteur",
+      "format": "Détecte la présence de poisson",
+      "kind": "flag"
+    },
+    "CanDeepScan": {
+      "app": "bigfish",
+      "label": "Scanneur de profondeur",
+      "format": "Détecte les poissons dans les profondeurs",
+      "kind": "flag"
+    },
+    "CanRelease": {
+      "app": "bigfish",
+      "label": "Vivier",
+      "format": "Les poissons vendus partent à la Corbeille (récupérables)",
+      "kind": "flag"
+    },
+    "CanHarpoon": {
+      "app": "bigfish",
+      "label": "Harpon",
+      "format": "Permet de choisir un fichier précis à pêcher",
+      "kind": "flag"
+    },
+    "CanFishWrecks": {
+      "app": "bigfish",
+      "label": "Sonar à épaves",
+      "format": "Pêche les vieux fichiers (épaves), valeur +50 %",
+      "kind": "flag"
+    },
+    "CanDetectSchools": {
+      "app": "bigfish",
+      "label": "Jumelles de banc",
+      "format": "Détecte les doublons (bancs) et les pêche",
+      "kind": "flag"
+    },
+    "CanFishAlgae": {
+      "app": "bigfish",
+      "label": "Râteau à algues",
+      "format": "Pêche les fichiers temporaires (algues)",
+      "kind": "flag"
+    },
+    "AlgaeExtensions": {
+      "app": "bigfish",
+      "label": "Extensions d'algues",
+      "format": "{0}",
+      "kind": "data"
+    },
+    "CanKeepNet": {
+      "app": "bigfish",
+      "label": "Glacière",
+      "format": "Le filet est conservé entre les sessions",
+      "kind": "flag"
+    },
+    "CargoCapacity": {
+      "app": "cargo",
+      "label": "Capacité du cargo",
+      "format": "+{0} colis",
+      "short": "+{0} colis au cargo",
+      "kind": "modifier",
+      "base": 5
+    },
+    "RouteBonus": {
+      "app": "cargo",
+      "label": "Prime de route",
+      "format": "+{0} % sur la part route",
+      "short": "+{0} % sur la part route",
+      "kind": "modifier",
+      "max": 100
+    },
+    "DockDeliveryBonus": {
+      "app": "cargo",
+      "label": "Contrat portuaire",
+      "format": "+{0} % du gain en livraison au port",
+      "short": "+{0} % du gain en livraison au port",
+      "kind": "modifier"
+    },
+    "CanBulkLoad": {
+      "app": "cargo",
+      "label": "Grue de chargement",
+      "format": "Charge tout ou par filtre",
+      "kind": "flag"
+    },
+    "CargoInsurance": {
+      "app": "cargo",
+      "label": "Assurance fret",
+      "format": "Colis perdu remboursé au prix de base",
+      "kind": "flag"
+    },
+    "CanCompress": {
+      "app": "cargo",
+      "label": "Conteneur compresseur",
+      "format": "Livraison en .zip, gain +20 %",
+      "kind": "flag"
+    },
+    "CanSmuggle": {
+      "app": "cargo",
+      "label": "Pavillon de contrebande",
+      "format": "Livraison par copie, gain ÷ 2",
+      "kind": "flag"
+    },
+    "CanSailToDock": {
+      "app": "cargo",
+      "label": "Boussole de port",
+      "format": "Saut direct vers un port",
+      "kind": "flag"
+    },
+    "ShortcutLuck": {
+      "app": "shortcut",
+      "label": "Longue-vue",
+      "format": "+{0} % de chance de trésor",
+      "short": "+{0} % de chance de trésor",
+      "kind": "modifier",
+      "max": 20
+    },
+    "ShortcutGoldBonus": {
+      "app": "shortcut",
+      "label": "Bourse de marin",
+      "format": "+{0} % de gain à l'ouverture",
+      "short": "+{0} % de gain à l'ouverture",
+      "kind": "modifier",
+      "max": 100
+    },
+    "ShortcutDailyCap": {
+      "app": "shortcut",
+      "label": "Coffre-fort de cale",
+      "format": "+{0} ¥ de plafond journalier",
+      "short": "+{0} ¥ de plafond journalier",
+      "kind": "modifier",
+      "max": 300
+    },
+    "CanShortcutMany": {
+      "app": "shortcut",
+      "label": "Carnet de bord étendu",
+      "format": "Plus de 10 raccourcis",
+      "kind": "flag"
+    },
+    "CanShortcutLabel": {
+      "app": "shortcut",
+      "label": "Étiquettes",
+      "format": "Permet de renommer un raccourci",
+      "kind": "flag"
+    },
+    "CanShortcutRareChest": {
+      "app": "shortcut",
+      "label": "Boussole dorée",
+      "format": "Débloque les coffres rares",
+      "kind": "flag",
+      "requires": "ShortcutLuck"
+    },
+    "CanShortcutTerminal": {
+      "app": "shortcut",
+      "label": "Pied-de-biche",
+      "format": "Ouvrir un raccourci dans le terminal",
+      "kind": "flag"
+    },
+    "CanBreakReefs": {
+      "app": "sailor",
+      "label": "Briseroc",
+      "format": "Détecte et brise les récifs (dossiers vides)",
+      "kind": "flag"
+    },
+    "FleetCapacity": {
+      "app": "fleet",
+      "label": "Capacité",
+      "format": "+{0} fichier(s)",
+      "short": "+{0} fichier(s) de capacité",
+      "kind": "modifier"
+    },
+    "FleetSpeed": {
+      "app": "fleet",
+      "label": "Vitesse",
+      "format": "+{0} segment(s)/tick",
+      "short": "+{0} segment(s)/tick de vitesse",
+      "kind": "modifier"
+    },
+    "FleetValueBonus": {
+      "app": "fleet",
+      "label": "Bonus de valeur",
+      "format": "+{0} %",
+      "short": "+{0} % de valeur",
+      "kind": "modifier"
+    },
+    "FleetBreakReefs": {
+      "app": "fleet",
+      "label": "Briseroc",
+      "format": "Brise les récifs (dossiers vides) du chantier",
+      "kind": "flag"
+    }
+  },
+  "ItemsAvailable": [    {
+      "name": "Carte",
+      "description": "Liste les ports connus",
+      "price": 50,
+      "quantity": 1,
+      "category": "dock",
+      "Metadata": {
+        "CanShowMap": true
+      }
+    },
+    {
+      "name": "Renfort de filet",
+      "description": "Augmente un peu la capacité du filet",
+      "price": 10,
+      "quantity": 200,
+      "category": "bigfish",
+      "Metadata": {
+        "NetCapacity": 1
+      }
+    },
+    {
+      "name": "Treuil des profondeurs",
+      "description": "Permet de pêcher dans les sous dossiers",
+      "price": 2000,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanGoDeep": true
+      }
+    },
+    {
+      "name": "Selecteur de poisson",
+      "description": "Permet de pêcher seulement certains types de poisson",
+      "price": 500,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanFishByType": true
+      }
+    },
+    {
+      "name": "Detecteur de poisson",
+      "description": "Détecte la présence de poisson",
+      "price": 100,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanScan": true
+      }
+    },
+    {
+      "name": "Scanneur de profondeur",
+      "description": "Détecte la présence de poisson dans les profondeurs",
+      "price": 1000,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanDeepScan": true
+      }
+    },
+    {
+      "name": "Petit Quai",
+      "description": "Permet d'établir un port'",
+      "price": 5000,
+      "quantity": 1,
+      "category": "dock",
+      "Metadata": {
+        "CanSetDock": true
+      }
+    },
+    {
+      "name": "Unité de stockage pour paquebot",
+      "description": "Augmente la capacité du cargo'",
+      "price": 100,
+      "quantity": 100,
+      "category": "cargo",
+      "Metadata": {
+        "CargoCapacity": 1
+      }
+    },
+    {
+      "name": "Vivier",
+      "description": "Les poissons vendus partent à la Corbeille au lieu d'être supprimés",
+      "price": 300,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanRelease": true
+      }
+    },
+    {
+      "name": "Appât doré",
+      "description": "Augmente la valeur des poissons à la vente",
+      "price": 50,
+      "quantity": 20,
+      "category": "bigfish",
+      "Metadata": {
+        "FishValueBonus": 5
+      }
+    },
+    {
+      "name": "Harpon",
+      "description": "Permet de choisir un fichier précis à ajouter au filet",
+      "price": 250,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanHarpoon": true
+      }
+    },
+    {
+      "name": "Sonar à épaves",
+      "description": "Pêche les vieux fichiers (épaves) pour une valeur accrue",
+      "price": 800,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanFishWrecks": true
+      }
+    },
+    {
+      "name": "Jumelles de banc",
+      "description": "Détecte les doublons et les met dans le filet",
+      "price": 1500,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanDetectSchools": true
+      }
+    },
+    {
+      "name": "Râteau à algues",
+      "description": "Pêche les fichiers temporaires (.tmp, .log, .bak)",
+      "price": 150,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanFishAlgae": true,
+        "AlgaeExtensions": ".tmp,.log,.bak"
+      }
+    },
+    {
+      "name": "Câble de treuil",
+      "description": "Augmente la capacité du filet en pêche profonde",
+      "price": 400,
+      "quantity": 5,
+      "category": "bigfish",
+      "Metadata": {
+        "DeepNetCapacity": 2
+      }
+    },
+    {
+      "name": "Glacière",
+      "description": "Conserve le contenu du filet entre les sessions",
+      "price": 600,
+      "quantity": 1,
+      "category": "bigfish",
+      "Metadata": {
+        "CanKeepNet": true
+      }
+    },
+    {
+      "name": "Prime de route",
+      "description": "Augmente le gain de la part route des colis",
+      "price": 200,
+      "quantity": 10,
+      "category": "cargo",
+      "Metadata": {
+        "RouteBonus": 5
+      }
+    },
+    {
+      "name": "Contrat portuaire",
+      "description": "Bonus sur le gain des livraisons faites dans un port",
+      "price": 1000,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "DockDeliveryBonus": 50
+      }
+    },
+    {
+      "name": "Grue de chargement",
+      "description": "Permet de tout charger ou de charger par filtre",
+      "price": 700,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "CanBulkLoad": true
+      }
+    },
+    {
+      "name": "Assurance fret",
+      "description": "Rembourse un colis perdu à son prix de base",
+      "price": 400,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "CargoInsurance": true
+      }
+    },
+    {
+      "name": "Conteneur compresseur",
+      "description": "Livraison en .zip, gain +20 %",
+      "price": 1200,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "CanCompress": true
+      }
+    },
+    {
+      "name": "Pavillon de contrebande",
+      "description": "Livraison par copie au lieu du déplacement, gain divisé par 2",
+      "price": 900,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "CanSmuggle": true
+      }
+    },
+    {
+      "name": "Boussole de port",
+      "description": "Permet de naviguer directement vers un port",
+      "price": 1500,
+      "quantity": 1,
+      "category": "cargo",
+      "Metadata": {
+        "CanSailToDock": true
+      }
+    },
+    {
+      "name": "Longue-vue",
+      "description": "Augmente la chance de trouver un trésor",
+      "price": 100,
+      "quantity": 6,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutLuck": 3
+      }
+    },
+    {
+      "name": "Bourse de marin",
+      "description": "Augmente le gain à chaque ouverture de raccourci",
+      "price": 80,
+      "quantity": 4,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutGoldBonus": 25
+      }
+    },
+    {
+      "name": "Coffre-fort de cale",
+      "description": "Augmente le plafond de gain journalier",
+      "price": 150,
+      "quantity": 5,
+      "category": "shortcut",
+      "Metadata": {
+        "ShortcutDailyCap": 50
+      }
+    },
+    {
+      "name": "Carnet de bord étendu",
+      "description": "Permet d'avoir plus de 10 raccourcis",
+      "price": 300,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutMany": true
+      }
+    },
+    {
+      "name": "Étiquettes",
+      "description": "Permet de renommer un raccourci",
+      "price": 200,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutLabel": true
+      }
+    },
+    {
+      "name": "Boussole dorée",
+      "description": "Débloque les coffres rares (nécessite la Longue-vue)",
+      "price": 800,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutRareChest": true
+      }
+    },
+    {
+      "name": "Pied-de-biche",
+      "description": "Permet d'ouvrir un raccourci dans le terminal",
+      "price": 500,
+      "quantity": 1,
+      "category": "shortcut",
+      "Metadata": {
+        "CanShortcutTerminal": true
+      }
+    },
+    {
+      "name": "Briseroc",
+      "description": "Détecte les récifs (dossiers vides) en navigation et les brise contre une prime",
+      "price": 1000,
+      "quantity": 1,
+      "category": "dock",
+      "Metadata": {
+        "CanBreakReefs": true
+      }
+    }
+  ],
+  "FleetItems": [
+    {
+      "code": "fisher_net",
+      "boat_type": "fisher",
+      "name": "Renfort de filet",
+      "description": "Filet plus large : plus de fichiers par voyage",
+      "price": 10,
+      "quantity": 10,
+      "sort_order": 1,
+      "Metadata": { "FleetCapacity": 2 }
+    },
+    {
+      "code": "fisher_engine",
+      "boat_type": "fisher",
+      "name": "Moteur renforce",
+      "description": "Le bateau parcourt plus de segments par tick",
+      "price": 100,
+      "quantity": 3,
+      "sort_order": 2,
+      "Metadata": { "FleetSpeed": 1 }
+    },
+    {
+      "code": "fisher_bait",
+      "boat_type": "fisher",
+      "name": "Appat dore",
+      "description": "Augmente la valeur de chaque prise",
+      "price": 50,
+      "quantity": 50,
+      "sort_order": 3,
+      "Metadata": { "FleetValueBonus": 10 }
+    },
+    {
+      "code": "cargo_hold",
+      "boat_type": "cargo",
+      "name": "Soute agrandie",
+      "description": "Soute plus grande : plus de fichiers par voyage",
+      "price": 100,
+      "quantity": 10,
+      "sort_order": 1,
+      "Metadata": { "FleetCapacity": 2 }
+    },
+    {
+      "code": "cargo_engine",
+      "boat_type": "cargo",
+      "name": "Moteur renforce",
+      "description": "Le bateau parcourt plus de segments par tick",
+      "price": 100,
+      "quantity": 3,
+      "sort_order": 2,
+      "Metadata": { "FleetSpeed": 1 }
+    },
+    {
+      "code": "cargo_contract",
+      "boat_type": "cargo",
+      "name": "Contrat de fret",
+      "description": "Augmente la valeur de chaque livraison",
+      "price": 50,
+      "quantity": 50,
+      "sort_order": 3,
+      "Metadata": { "FleetValueBonus": 10 }
+    },
+    {
+      "code": "cargo_briseroc",
+      "boat_type": "cargo",
+      "name": "Briseroc",
+      "description": "Brise les recifs (dossiers vides) du chantier",
+      "price": 500,
+      "quantity": 1,
+      "sort_order": 4,
+      "Metadata": { "FleetBreakReefs": 1 }
+    }
+  ]
+}

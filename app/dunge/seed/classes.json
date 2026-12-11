@@ -1,0 +1,11 @@
+{
+  "classes": {
+    "firewall":  { "label": "Pare-feu",          "intent": "guard",  "description": "Dresse un pare-feu qui absorbe les coups.",       "effect": { "type": "block", "pct": 120, "of": "atk", "on": "source", "min": 3 } },
+    "overclock": { "label": "Overclock",         "intent": "enrage", "description": "Pousse le processeur : ATK accrue pour le combat.", "effect": { "type": "rage", "pct": 40, "of": "atk", "on": "source", "min": 1 } },
+    "throttle":  { "label": "Throttle",          "intent": "weaken", "description": "Bride l'adversaire.",                             "effect": { "type": "weak", "pct": 40, "of": "atk", "on": "target", "min": 1, "turns": 2 } },
+    "exploit":   { "label": "Exploit",           "intent": "expose", "description": "Ouvre une faille dans sa défense.",               "effect": { "type": "vulnerable", "pct": 60, "of": "def", "on": "target", "min": 2, "turns": 3 } },
+    "worm":      { "label": "Ver",               "intent": "poison", "description": "Injecte un ver qui ronge sa cible.",              "effect": { "type": "poison", "pct": 35, "of": "atk", "on": "source", "min": 2, "turns": 3 } },
+    "gc":        { "label": "Garbage collector", "intent": "heal",   "description": "Libère la mémoire : récupère des PV.",            "effect": { "type": "heal", "pct": 8 } },
+    "compile":   { "label": "Compilation",       "intent": "charge", "description": "Compile un tour, frappe fort au suivant.",        "effect": { "type": "charge", "mult": 2.5 } }
+  }
+}

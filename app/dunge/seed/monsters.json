@@ -1,0 +1,47 @@
+{
+  "scaling": {
+    "hpPerLog2": 1, "atkPerYear": 0.5, "atkYearCap": 5, "nameSpeedLength": 12,
+    "readOnlyDef": 2, "hiddenDodge": 10, "variation": 0.1, "depthFactor": 0.08,
+    "critCap": 60, "dodgeCap": 50
+  },
+  "intents": {
+    "attack": { "label": "Attaque",         "symbol": "⚔",  "color": "Red",        "effect": { "type": "strike", "mult": 1 } },
+    "charge": { "label": "Prépare un coup", "symbol": "…",  "color": "DarkYellow", "effect": { "type": "charge" } },
+    "heavy":  { "label": "Coup lourd",      "symbol": "⚔⚔", "color": "Red",        "effect": { "type": "strike", "mult": 2 } },
+    "guard":  { "label": "Se protège",      "symbol": "🛡",  "color": "Cyan",       "effect": { "type": "block", "pct": 150, "of": "atk", "on": "source", "min": 2 } },
+    "enrage": { "label": "S'enrage",        "symbol": "▲",  "color": "DarkRed",    "effect": { "type": "rage", "pct": 40, "of": "atk", "on": "source", "min": 1 } },
+    "weaken": { "label": "Affaiblit",       "symbol": "▼",  "color": "Magenta",    "effect": { "type": "weak", "pct": 30, "of": "atk", "on": "target", "min": 1, "turns": 2 } },
+    "expose": { "label": "Expose",          "symbol": "◇",  "color": "Magenta",    "effect": { "type": "vulnerable", "pct": 50, "of": "def", "on": "target", "min": 2, "turns": 2 } },
+    "poison": { "label": "Empoisonne",      "symbol": "☠",  "color": "DarkGreen",  "effect": { "type": "poison", "pct": 25, "of": "atk", "on": "source", "min": 1, "turns": 3 } },
+    "heal":   { "label": "Se soigne",       "symbol": "✚",  "color": "Green",      "effect": { "type": "heal", "pct": 20 } }
+  },
+  "types": [
+    { "key": "golem",   "label": "Golem de script",   "color": "Yellow",      "base": { "hp": 8,  "atk": 5, "def": 1, "crit": 5,  "dodge": 3,  "spd": 8 },  "reward": 8,  "lootChance": 0.12, "yenChance": 0.01, "yenAmount": 10, "intents": [{ "key": "attack", "weight": 3 }, { "key": "guard", "weight": 2 }] },
+    { "key": "scribe",  "label": "Scribe",            "color": "Gray",        "base": { "hp": 4,  "atk": 3, "def": 0, "crit": 3,  "dodge": 3,  "spd": 9 },  "reward": 4,  "lootChance": 0.08, "yenChance": 0.01, "yenAmount": 5, "intents": [{ "key": "attack", "weight": 3 }, { "key": "weaken", "weight": 1 }] },
+    { "key": "goblin",  "label": "Gobelin de config", "color": "Green",       "base": { "hp": 5,  "atk": 3, "def": 0, "crit": 5,  "dodge": 8,  "spd": 14 }, "reward": 6,  "lootChance": 0.10, "yenChance": 0.01, "yenAmount": 8, "intents": [{ "key": "attack", "weight": 3 }, { "key": "weaken", "weight": 2 }] },
+    { "key": "demon",   "label": "Démon exécutable",  "color": "Red",         "base": { "hp": 12, "atk": 5, "def": 1, "crit": 8,  "dodge": 3,  "spd": 10 }, "reward": 14, "lootChance": 0.15, "yenChance": 0.02, "yenAmount": 15, "intents": [{ "key": "attack", "weight": 3 }, { "key": "charge", "weight": 2 }, { "key": "enrage", "weight": 1 }] },
+    { "key": "mimic",   "label": "Mimic",             "color": "DarkYellow",  "base": { "hp": 9,  "atk": 4, "def": 1, "crit": 5,  "dodge": 3,  "spd": 8 },  "reward": 9,  "lootChance": 0.50, "yenChance": 0.02, "yenAmount": 10, "intents": [{ "key": "guard", "weight": 2 }, { "key": "attack", "weight": 2 }, { "key": "charge", "weight": 1 }] },
+    { "key": "specter", "label": "Spectre",           "color": "Cyan",        "base": { "hp": 5,  "atk": 4, "def": 0, "crit": 5,  "dodge": 25, "spd": 11 }, "reward": 7,  "lootChance": 0.10, "yenChance": 0.01, "yenAmount": 10, "intents": [{ "key": "attack", "weight": 3 }, { "key": "expose", "weight": 2 }], "hideIntent": true },
+    { "key": "banshee", "label": "Banshee",           "color": "Magenta",     "base": { "hp": 6,  "atk": 4, "def": 0, "crit": 30, "dodge": 5,  "spd": 11 }, "reward": 8,  "lootChance": 0.10, "yenChance": 0.01, "yenAmount": 10, "intents": [{ "key": "attack", "weight": 2 }, { "key": "charge", "weight": 2 }] },
+    { "key": "lich",    "label": "Liche",             "color": "DarkMagenta", "base": { "hp": 12, "atk": 4, "def": 2, "crit": 5,  "dodge": 5,  "spd": 7 },  "reward": 12, "lootChance": 0.15, "yenChance": 0.10, "yenAmount": 20, "intents": [{ "key": "attack", "weight": 2 }, { "key": "heal", "weight": 1 }, { "key": "expose", "weight": 2 }] },
+    { "key": "cursed",  "label": "Parchemin maudit",  "color": "DarkRed",     "base": { "hp": 6,  "atk": 4, "def": 2, "crit": 5,  "dodge": 3,  "spd": 7 },  "reward": 8,  "lootChance": 0.12, "yenChance": 0.01, "yenAmount": 10, "intents": [{ "key": "attack", "weight": 1 }, { "key": "weaken", "weight": 2 }, { "key": "expose", "weight": 2 }] },
+    { "key": "slime",   "label": "Slime",             "color": "DarkGreen",   "base": { "hp": 6,  "atk": 4, "def": 0, "crit": 3,  "dodge": 3,  "spd": 8 },  "reward": 6,  "lootChance": 0.10, "yenChance": 0.01, "yenAmount": 5, "intents": [{ "key": "attack", "weight": 3 }, { "key": "poison", "weight": 2 }] },
+    { "key": "shade",   "label": "Ombre",             "color": "DarkCyan",    "base": { "hp": 5,  "atk": 4, "def": 0, "crit": 5,  "dodge": 20, "spd": 10 }, "reward": 6,  "lootChance": 0.10, "yenChance": 0.01, "yenAmount": 5, "intents": [{ "key": "attack", "weight": 3 }, { "key": "weaken", "weight": 1 }, { "key": "expose", "weight": 1 }], "hideIntent": true }
+  ],
+  "extensions": {
+    ".ps1": "golem", ".psm1": "golem", ".psd1": "golem", ".py": "golem", ".js": "golem", ".ts": "golem", ".sh": "golem", ".bat": "golem", ".cmd": "golem",
+    ".txt": "scribe", ".md": "scribe", ".log": "scribe", ".csv": "scribe",
+    ".json": "goblin", ".xml": "goblin", ".yml": "goblin", ".yaml": "goblin", ".ini": "goblin", ".toml": "goblin", ".cfg": "goblin", ".config": "goblin",
+    ".exe": "demon", ".dll": "demon", ".msi": "demon", ".sys": "demon",
+    ".zip": "mimic", ".7z": "mimic", ".rar": "mimic", ".tar": "mimic", ".gz": "mimic",
+    ".png": "specter", ".jpg": "specter", ".jpeg": "specter", ".gif": "specter", ".bmp": "specter", ".svg": "specter", ".ico": "specter", ".webp": "specter",
+    ".mp3": "banshee", ".wav": "banshee", ".flac": "banshee", ".mp4": "banshee", ".mkv": "banshee", ".avi": "banshee",
+    ".sqlite": "lich", ".db": "lich", ".bak": "lich", ".mdf": "lich",
+    ".pdf": "cursed", ".doc": "cursed", ".docx": "cursed", ".xls": "cursed", ".xlsx": "cursed", ".ppt": "cursed", ".pptx": "cursed"
+  },
+  "default": "slime",
+  "noext": "shade",
+  "guardian": { "label": "Gardien", "color": "DarkYellow", "base": { "hp": 10, "atk": 4, "def": 1, "crit": 5, "dodge": 3, "spd": 9 }, "hpPerLog2": 2, "atkPerLog2": 0.3, "reward": 10, "lootChance": 0.20, "yenChance": 0.03, "yenAmount": 15, "cycle": ["attack", "guard", "attack", "charge"] },
+  "elite": { "mult": 1.5, "rewardMult": 2 },
+  "boss": { "label": "Seigneur", "color": "Red", "base": { "hp": 25, "atk": 4, "def": 1, "crit": 8, "dodge": 3, "spd": 10 }, "mult": 3, "reward": 60, "lootChance": 0, "yenChance": 0, "yenAmount": 0, "cycle": ["attack", "weaken", "charge", "enrage", "attack", "expose"] }
+}

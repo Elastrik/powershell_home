@@ -288,84 +288,6 @@ class MemoRenderer {
         Write-Host "  ──────────────────────────────────────────────────────────" -ForegroundColor DarkCyan
     }
 
-    static [void] RenderMemoDetailContenu([object] $memo, [object[]] $lignes, [object] $rappel) {
-        Write-Host "  Cree le : " -ForegroundColor DarkMagenta -NoNewline
-        Write-Host ([MemoRenderer]::FormatDate($memo.date_creation)) -ForegroundColor White -NoNewline
-        Write-Host "   Modifie le : " -ForegroundColor DarkMagenta -NoNewline
-        Write-Host ([MemoRenderer]::FormatDate($memo.date_modification)) -ForegroundColor White
-        if ($null -ne $rappel) {
-            Write-Host "  Rappel : " -ForegroundColor DarkMagenta -NoNewline
-            Write-Host ([MemoRenderer]::FormatRappel($rappel.valeur)) -ForegroundColor Yellow
-        }
-        [MemoRenderer]::RenderSeparator()
-
-        if (@($lignes).Count -eq 0) {
-            Write-Host "  (( memo vide, aucune ligne ))" -ForegroundColor DarkGray
-        }
-        else {
-            $num = 1
-            foreach ($l in $lignes) {
-                Write-Host ("  {0,3}. " -f $num) -ForegroundColor DarkCyan -NoNewline
-                Write-Host $l.contenu -ForegroundColor White
-                $num++
-            }
-        }
-        [MemoRenderer]::RenderSeparator()
-    }
-
-    static [void] RenderMemoEditionContenu([object] $memo, [object[]] $lignes) {
-        [MemoRenderer]::RenderSeparator()
-
-        if (@($lignes).Count -eq 0) {
-            Write-Host "  (( memo vide, aucune ligne ))" -ForegroundColor DarkGray
-        }
-        else {
-            $num = 1
-            foreach ($l in $lignes) {
-                Write-Host ("  {0,3}. " -f $num) -ForegroundColor DarkCyan -NoNewline
-                Write-Host $l.contenu -ForegroundColor White
-                $num++
-            }
-        }
-        [MemoRenderer]::RenderSeparator()
-    }
-
-    static [void] RenderInfosContenu([object] $memo, [object[]] $infos) {
-        [MemoRenderer]::RenderSeparator()
-
-        if (@($infos).Count -eq 0) {
-            Write-Host "  (( aucune information enregistree ))" -ForegroundColor DarkGray
-        }
-        else {
-            foreach ($i in $infos) {
-                Write-Host ("  #{0,-4} " -f $i.id) -ForegroundColor Yellow -NoNewline
-                Write-Host "$($i.cle)" -ForegroundColor Cyan -NoNewline
-                Write-Host " -> " -ForegroundColor DarkGray -NoNewline
-                Write-Host "$($i.valeur)" -ForegroundColor White
-            }
-        }
-        [MemoRenderer]::RenderSeparator()
-    }
-
-    static [void] RenderRappelsContenu([object[]] $rappels) {
-        if (@($rappels).Count -eq 0) {
-            Write-Host "  (( aucun rappel programme ))" -ForegroundColor DarkGray
-        }
-        else {
-            $now = (Get-Date).ToString("yyyy-MM-dd HH:mm")
-            foreach ($r in $rappels) {
-                $estEchu = $r.date_rappel -le $now
-                $couleurDate = if ($estEchu) { "Red" } else { "Cyan" }
-
-                Write-Host ("  {0}  " -f [MemoRenderer]::FormatRappel($r.date_rappel)) -ForegroundColor $couleurDate -NoNewline
-                Write-Host ": " -ForegroundColor DarkGray -NoNewline
-                Write-Host "$($r.titre) " -ForegroundColor White -NoNewline
-                Write-Host "[#$($r.memo_id)]" -ForegroundColor Yellow
-            }
-        }
-        [MemoRenderer]::RenderSeparator()
-    }
-
     # Affichage compact, sans cadre ni pause utilisateur : une ligne de texte
     # brut par memo en rappel echu. Destine a un usage non interactif
     # (fonction standalone, appel depuis un script de demarrage/welcome).
@@ -399,15 +321,34 @@ class MemoMenu {
                 @{ key = "1"; label = "Consulter les memos"; command = "[MemoApp]::ConsulterMemos()"; color = "Cyan" },
                 @{ key = "2"; label = "Creer un memo"; command = "[MemoApp]::CreerMemo()"; color = "Green" },
                 @{ key = "R"; label = "Voir les rappels"; command = "[MemoApp]::VoirRappels()"; color = "Yellow" },
-                @{ key = "Q"; label = "Quitter (ou toute autre touche)"; command = "exit"; color = "Gray"; catchAll = $true }
+                @{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray"; catchAll = $true }
             )
+            mode     = "select"
         }
         return $menu | ConvertTo-Json -Depth 5
     }
 
+    # Lignes numerotees d'un memo pour le body (Detail, Edition)
+    hidden static [object[]] LignesBody([object[]] $lignes) {
+        $lignes = @($lignes | Where-Object { $null -ne $_ })
+        if ($lignes.Count -eq 0) {
+            return @(@{ text = "  (( memo vide, aucune ligne ))"; color = "DarkGray" })
+        }
+        $body = [System.Collections.Generic.List[object]]::new()
+        $num = 1
+        foreach ($l in $lignes) {
+            $body.Add(@{ segments = @(
+                        @{ text = ("  {0,3}. " -f $num); color = "DarkCyan" },
+                        @{ text = [string] $l.contenu; color = "White" }
+                    ) })
+            $num++
+        }
+        return $body.ToArray()
+    }
+
     # Liste des memos integree au menu : une option par memo (Key = ID).
-    # Un ID inexistant ou "S12"/"M 3"/"i7" passe par le catch-all et est
-    # interprete par MemoApp.ConsulterMemos.
+    # Un ID inexistant ou "S12"/"M 3"/"i7" (saisie directe ou option input)
+    # passe par le catch-all et est interprete par MemoApp.ConsulterMemos.
     static [string] Liste([object[]] $memos) {
         $options = @()
         $memos = @($memos | Where-Object { $null -ne $_ })
@@ -424,89 +365,146 @@ class MemoMenu {
             $options += @{ key = $id; label = $label; command = "exit"; color = "White" }
         }
 
-        $options += @{ key = "S"; label = "Supprimer un memo (S puis ID, ou S<ID>)"; command = "exit"; color = "Red" }
-        $options += @{ key = "M"; label = "Modifier un memo (M puis ID, ou M<ID>)"; command = "exit"; color = "Yellow" }
-        $options += @{ key = "I"; label = "Informations d'un memo (I puis ID, ou I<ID>)"; command = "exit"; color = "Magenta" }
-        $options += @{ key = "Q"; label = "Retour (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+        $options += @{ key = "S"; label = "Supprimer un memo"; command = "exit"; color = "Red"; input = $true }
+        $options += @{ key = "M"; label = "Modifier un memo"; command = "exit"; color = "Yellow"; input = $true }
+        $options += @{ key = "I"; label = "Informations d'un memo"; command = "exit"; color = "Magenta"; input = $true }
+        $options += @{ key = "Q"; label = "Retour"; command = "exit"; color = "DarkGray"; catchAll = $true }
 
-        $subtitle = if ($memos.Count -eq 0) { "(( aucun memo enregistre pour le moment ))" } else { "Tapez l'ID d'un memo pour l'afficher" }
+        $subtitle = if ($memos.Count -eq 0) { "(( aucun memo enregistre pour le moment ))" } else { "Choisissez un memo" }
 
         $menu = @{
             title    = "CONSULTER LES MEMOS"
             subtitle = $subtitle
             color    = "Magenta"
             options  = $options
+            mode     = "select"
         }
         return $menu | ConvertTo-Json -Depth 5
     }
 
-    static [string] Detail([string] $titre) {
+    static [string] Detail([object] $memo, [object[]] $lignes, [object] $rappel) {
+        $body = [System.Collections.Generic.List[object]]::new()
+        $body.Add(@{ segments = @(
+                    @{ text = "  Cree le : "; color = "DarkMagenta" },
+                    @{ text = [MemoRenderer]::FormatDate($memo.date_creation); color = "White" },
+                    @{ text = "   Modifie le : "; color = "DarkMagenta" },
+                    @{ text = [MemoRenderer]::FormatDate($memo.date_modification); color = "White" }
+                ) })
+        if ($null -ne $rappel) {
+            $body.Add(@{ segments = @(
+                        @{ text = "  Rappel : "; color = "DarkMagenta" },
+                        @{ text = [MemoRenderer]::FormatRappel($rappel.valeur); color = "Yellow" }
+                    ) })
+        }
+        $body.AddRange([MemoMenu]::LignesBody($lignes))
+
         $menu = @{
             title    = "DETAIL DU MEMO"
-            subtitle = $titre
+            subtitle = [string] $memo.titre
             color    = "Magenta"
+            body     = $body.ToArray()
             options  = @(
                 @{ key = "I"; label = "Informations du memo"; command = "exit"; color = "Magenta" },
                 @{ key = "R"; label = "Rappel"; command = "exit"; color = "Yellow" },
-                @{ key = "Q"; label = "Retour (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+                @{ key = "Q"; label = "Retour"; command = "exit"; color = "DarkGray"; catchAll = $true }
             )
+            mode     = "select"
         }
-        return $menu | ConvertTo-Json -Depth 5
+        return $menu | ConvertTo-Json -Depth 6
     }
 
-    static [string] Edition([string] $titre) {
+    static [string] Edition([object] $memo, [object[]] $lignes) {
         $menu = @{
             title    = "MODIFICATION DU MEMO"
-            subtitle = $titre
+            subtitle = [string] $memo.titre
             color    = "Magenta"
+            body     = [MemoMenu]::LignesBody($lignes)
             options  = @(
-                @{ key = "N°"; label = "Modifier une ligne (taper son numero)"; command = "exit"; color = "Cyan" },
+                @{ key = "L"; label = "Modifier la ligne"; command = "exit"; color = "Cyan"; input = $true },
                 @{ key = "A"; label = "Ajouter"; command = "exit"; color = "Green" },
-                @{ key = "D"; label = "Supprimer"; command = "exit"; color = "Red" },
+                @{ key = "D"; label = "Supprimer la ligne"; command = "exit"; color = "Red"; input = $true },
                 @{ key = "T"; label = "Modifier le titre"; command = "exit"; color = "Yellow" },
-                @{ key = "Q"; label = "Retour (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+                @{ key = "Q"; label = "Retour"; command = "exit"; color = "DarkGray"; catchAll = $true }
             )
+            mode     = "select"
         }
-        return $menu | ConvertTo-Json -Depth 5
+        return $menu | ConvertTo-Json -Depth 6
     }
 
-    static [string] Infos([string] $titre) {
+    static [string] Infos([object] $memo, [object[]] $infos) {
+        $infos = @($infos | Where-Object { $null -ne $_ })
+        $body = [System.Collections.Generic.List[object]]::new()
+        if ($infos.Count -eq 0) {
+            $body.Add(@{ text = "  (( aucune information enregistree ))"; color = "DarkGray" })
+        }
+        foreach ($i in $infos) {
+            $body.Add(@{ segments = @(
+                        @{ text = ("  #{0,-4} " -f $i.id); color = "Yellow" },
+                        @{ text = [string] $i.cle; color = "Cyan" },
+                        @{ text = " -> "; color = "DarkGray" },
+                        @{ text = [string] $i.valeur; color = "White" }
+                    ) })
+        }
+
         $menu = @{
             title    = "INFORMATIONS"
-            subtitle = $titre
+            subtitle = [string] $memo.titre
             color    = "Magenta"
+            body     = $body.ToArray()
             options  = @(
                 @{ key = "A"; label = "Ajouter"; command = "exit"; color = "Green" },
-                @{ key = "#id"; label = "Modifier (#id) ou supprimer (-#id) une info"; command = "exit"; color = "Yellow" },
-                @{ key = "Q"; label = "Retour (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+                @{ key = "#"; label = "Modifier une info"; command = "exit"; color = "Yellow"; input = $true },
+                @{ key = "-"; label = "Supprimer une info"; command = "exit"; color = "Red"; input = $true },
+                @{ key = "Q"; label = "Retour"; command = "exit"; color = "DarkGray"; catchAll = $true }
             )
+            mode     = "select"
         }
-        return $menu | ConvertTo-Json -Depth 5
+        return $menu | ConvertTo-Json -Depth 6
     }
 
-    static [string] ConfirmSuppression([string] $titre) {
+    static [string] ConfirmSuppression([string] $titre, [int] $memoId) {
         $menu = @{
             title    = "SUPPRIMER LE MEMO"
             subtitle = $titre
             color    = "Red"
+            body     = @(@{ text = "  Supprimer le memo '$titre' (#$memoId) ?"; color = "Red" })
             options  = @(
                 @{ key = "O"; label = "Confirmer la suppression"; command = "exit"; color = "Red" },
-                @{ key = "N"; label = "Annuler (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+                @{ key = "N"; label = "Annuler"; command = "exit"; color = "DarkGray"; catchAll = $true }
             )
+            mode     = "select"
         }
-        return $menu | ConvertTo-Json -Depth 5
+        return $menu | ConvertTo-Json -Depth 6
     }
 
-    static [string] Rappels() {
+    static [string] Rappels([object[]] $rappels) {
+        $rappels = @($rappels | Where-Object { $null -ne $_ })
+        $body = [System.Collections.Generic.List[object]]::new()
+        if ($rappels.Count -eq 0) {
+            $body.Add(@{ text = "  (( aucun rappel programme ))"; color = "DarkGray" })
+        }
+        $now = (Get-Date).ToString("yyyy-MM-dd HH:mm")
+        foreach ($r in $rappels) {
+            $couleurDate = if ($r.date_rappel -le $now) { "Red" } else { "Cyan" }
+            $body.Add(@{ segments = @(
+                        @{ text = ("  {0}  " -f [MemoRenderer]::FormatRappel($r.date_rappel)); color = $couleurDate },
+                        @{ text = ": "; color = "DarkGray" },
+                        @{ text = [string] $r.titre; color = "White" },
+                        @{ text = " [#$($r.memo_id)]"; color = "Yellow" }
+                    ) })
+        }
+
         $menu = @{
             title    = "VOIR LES RAPPELS"
             subtitle = "Rappels programmes"
             color    = "Magenta"
+            body     = $body.ToArray()
             options  = @(
-                @{ key = "Q"; label = "Retour (ou toute autre touche)"; command = "exit"; color = "DarkGray"; catchAll = $true }
+                @{ key = "Q"; label = "Retour"; command = "exit"; color = "DarkGray"; catchAll = $true }
             )
+            mode     = "select"
         }
-        return $menu | ConvertTo-Json -Depth 5
+        return $menu | ConvertTo-Json -Depth 6
     }
 }
 
@@ -629,8 +627,7 @@ class MemoApp {
             $memo = $store.GetMemo($memoId)
             if ($null -eq $memo) { return }
 
-            $menu = [Menu]::New([MemoMenu]::Detail([string] $memo.titre))
-            $menu.SetHeader({ [MemoApp]::HeaderDetail($memoId) }.GetNewClosure())
+            $menu = [Menu]::New([MemoMenu]::Detail($memo, $store.GetLignes($memoId), $store.GetRappel($memoId)))
             $choice = "$($menu.Show())".Trim()
 
             switch ($choice.ToUpper()) {
@@ -703,8 +700,7 @@ class MemoApp {
         }
 
         $titreMemo = [string] $memo.titre
-        $menu = [Menu]::New([MemoMenu]::ConfirmSuppression($titreMemo))
-        $menu.SetHeader({ [MemoApp]::HeaderConfirmSuppression($titreMemo, $memoId) }.GetNewClosure())
+        $menu = [Menu]::New([MemoMenu]::ConfirmSuppression($titreMemo, $memoId))
         $confirm = "$($menu.Show())".Trim()
         if ($confirm.ToUpper() -eq "O") {
             $store.DeleteMemo($memoId)
@@ -724,18 +720,44 @@ class MemoApp {
             $memo = $store.GetMemo($memoId)
             if ($null -eq $memo) { return }
 
-            $lignes = $store.GetLignes($memoId)
-            $menu = [Menu]::New([MemoMenu]::Edition([string] $memo.titre))
-            $menu.SetHeader({ [MemoApp]::HeaderEdition($memoId) }.GetNewClosure())
+            $lignes = @($store.GetLignes($memoId) | Where-Object { $null -ne $_ })
+            $menu = [Menu]::New([MemoMenu]::Edition($memo, $lignes))
             $choice = "$($menu.Show())".Trim()
 
-            $numLigne = 0
-            if ([int]::TryParse($choice, [ref] $numLigne) -and $numLigne -ge 1 -and $numLigne -le @($lignes).Count) {
-                $cible = $lignes[$numLigne - 1]
-                Write-Host "  Contenu actuel : " -ForegroundColor DarkGray -NoNewline
-                Write-Host $cible.contenu -ForegroundColor White
-                $nouveauContenu = Read-Host "  Nouveau contenu"
-                $store.UpdateLigne([int] $cible.id, $nouveauContenu)
+            # Action sur une ligne : "12" ou "L12" (modifier), "D3" (supprimer) ; L ou D seul : numero demande
+            $action = ""
+            $numStr = ""
+            if ($choice -match '^\d+$') {
+                $action = "L"
+                $numStr = $choice
+            }
+            elseif ($choice -match '^([LD])\s*(\d+)$') {
+                $action = $Matches[1].ToUpper()
+                $numStr = $Matches[2]
+            }
+            elseif ($choice -match '^[LD]$') {
+                $action = $choice.ToUpper()
+                $invite = if ($action -eq "D") { "  Numero de la ligne a supprimer" } else { "  Numero de la ligne a modifier" }
+                $numStr = Read-Host $invite
+            }
+
+            if ($action -ne "") {
+                $num = 0
+                if (-not ([int]::TryParse($numStr, [ref] $num) -and $num -ge 1 -and $num -le $lignes.Count)) {
+                    Write-Host "  Numero de ligne invalide." -ForegroundColor Red
+                    Start-Sleep -Milliseconds 800
+                    continue
+                }
+                $cible = $lignes[$num - 1]
+                if ($action -eq "D") {
+                    $store.DeleteLigne([int] $cible.id)
+                }
+                else {
+                    Write-Host "  Contenu actuel : " -ForegroundColor DarkGray -NoNewline
+                    Write-Host $cible.contenu -ForegroundColor White
+                    $nouveauContenu = Read-Host "  Nouveau contenu"
+                    $store.UpdateLigne([int] $cible.id, $nouveauContenu)
+                }
                 continue
             }
 
@@ -743,18 +765,6 @@ class MemoApp {
                 "A" {
                     $contenu = Read-Host "  Contenu de la nouvelle ligne"
                     $store.AddLigne($memoId, $contenu)
-                }
-                "D" {
-                    $numStr = Read-Host "  Numero de la ligne a supprimer"
-                    $num = 0
-                    if ([int]::TryParse($numStr, [ref] $num) -and $num -ge 1 -and $num -le @($lignes).Count) {
-                        $cible = $lignes[$num - 1]
-                        $store.DeleteLigne([int] $cible.id)
-                    }
-                    else {
-                        Write-Host "  Numero de ligne invalide." -ForegroundColor Red
-                        Start-Sleep -Milliseconds 800
-                    }
                 }
                 "T" {
                     $nouveauTitre = Read-Host "  Nouveau titre"
@@ -773,8 +783,7 @@ class MemoApp {
             $memo = $store.GetMemo($memoId)
             if ($null -eq $memo) { return }
 
-            $menu = [Menu]::New([MemoMenu]::Infos([string] $memo.titre))
-            $menu.SetHeader({ [MemoApp]::HeaderInfos($memoId) }.GetNewClosure())
+            $menu = [Menu]::New([MemoMenu]::Infos($memo, $store.GetInfos($memoId)))
             $choice = "$($menu.Show())".Trim()
 
             if ($choice.ToUpper() -eq "A") {
@@ -784,68 +793,44 @@ class MemoApp {
                 continue
             }
 
-            if ($choice.StartsWith("-")) {
-                $idStr = $choice.Substring(1).TrimStart("#")
-                $infoId = 0
-                if ([int]::TryParse($idStr, [ref] $infoId)) {
-                    $store.DeleteInfo($infoId)
-                }
-                else {
-                    Write-Host "  ID invalide." -ForegroundColor Red
-                    Start-Sleep -Milliseconds 800
-                }
+            # "-3" / "-#3" : suppression ; "#3" / "3" : modification ; "#" ou "-" seul : ID demande
+            $supprimer = $choice.StartsWith("-")
+            if ($supprimer -or $choice.StartsWith("#")) {
+                $idStr = $choice.Substring(1)
+            }
+            elseif ($choice -match '^\d+$') {
+                $idStr = $choice
+            }
+            else {
+                $continue = $false
                 continue
             }
-
-            $idStr2 = $choice.TrimStart("#")
-            $infoId2 = 0
-            if ([int]::TryParse($idStr2, [ref] $infoId2)) {
-                $valeur2 = Read-Host "  Nouvelle valeur"
-                $store.UpdateInfo($infoId2, $valeur2)
-                continue
+            if ([string]::IsNullOrWhiteSpace($idStr.TrimStart("#"))) {
+                $idStr = Read-Host "  ID de l'info"
             }
 
-            $continue = $false
+            $infoId = 0
+            if (-not [int]::TryParse("$idStr".Trim().TrimStart("#"), [ref] $infoId)) {
+                Write-Host "  ID invalide." -ForegroundColor Red
+                Start-Sleep -Milliseconds 800
+                continue
+            }
+            if ($supprimer) {
+                $store.DeleteInfo($infoId)
+            }
+            else {
+                $valeur = Read-Host "  Nouvelle valeur"
+                $store.UpdateInfo($infoId, $valeur)
+            }
         }
     }
 
     # Ecran autonome : liste des memos dont le rappel est echu.
     # Appelable depuis le menu principal ou en standalone (fonction memoRappels).
     static [void] VoirRappels() {
-        $menu = [Menu]::New([MemoMenu]::Rappels())
-        $menu.SetHeader({ [MemoApp]::HeaderRappels() })
+        $store = [MemoStore]::GetInstance()
+        $menu = [Menu]::New([MemoMenu]::Rappels($store.GetTousLesRappels()))
         $menu.Show() | Out-Null
-    }
-
-    static [void] HeaderRappels() {
-        $store = [MemoStore]::GetInstance()
-        [MemoRenderer]::RenderRappelsContenu($store.GetTousLesRappels())
-    }
-
-    static [void] HeaderDetail([int] $memoId) {
-        $store = [MemoStore]::GetInstance()
-        $memo = $store.GetMemo($memoId)
-        if ($null -eq $memo) { return }
-        [MemoRenderer]::RenderMemoDetailContenu($memo, $store.GetLignes($memoId), $store.GetRappel($memoId))
-    }
-
-    static [void] HeaderEdition([int] $memoId) {
-        $store = [MemoStore]::GetInstance()
-        $memo = $store.GetMemo($memoId)
-        if ($null -eq $memo) { return }
-        [MemoRenderer]::RenderMemoEditionContenu($memo, $store.GetLignes($memoId))
-    }
-
-    static [void] HeaderInfos([int] $memoId) {
-        $store = [MemoStore]::GetInstance()
-        $memo = $store.GetMemo($memoId)
-        if ($null -eq $memo) { return }
-        [MemoRenderer]::RenderInfosContenu($memo, $store.GetInfos($memoId))
-    }
-
-    static [void] HeaderConfirmSuppression([string] $titre, [int] $memoId) {
-        Write-Host ""
-        Write-Host "  Supprimer le memo '$titre' (#$memoId) ?" -ForegroundColor Red
     }
 
     # Affichage compact et non interactif des rappels echus uniquement

@@ -66,6 +66,7 @@ class DataBaseManager {
         }
         try {
             $this.Connection.Close()
+            $this.Connection.Dispose()
         }
         catch {
             # connexion déjà fermée / invalide : ignoré volontairement
@@ -81,7 +82,53 @@ class DataBaseManager {
         return $this.Query($sql, $null)
     }
 
-    # Exécute une requête SQL paramétrée (protection anti-injection via -SqlParameters).
+    # Exécution équivalente à Invoke-SqliteQuery (PSSQLite), avec attente bornée
+    # et commande libérée même en cas d'échec (sinon elle retient le verrou).
+    hidden [object] ExecuteRows([string] $sql, [hashtable] $parameters) {
+        # lu à chaque exécution : un réglage modifié s'applique aux instances existantes
+        $timeout = $global:database_query_timeout -as [int]
+        if ($null -eq $timeout -or $timeout -lt 1 -or $timeout -gt 600) { $timeout = 10 }
+
+        $cmd = $null
+        $adapter = $null
+        $ds = [System.Data.DataSet]::new()
+        try {
+            $cmd = $this.Connection.CreateCommand()
+            $cmd.CommandText = $sql
+            $cmd.CommandTimeout = $timeout
+            if ($null -ne $parameters) {
+                foreach ($p in $parameters.GetEnumerator()) {
+                    $value = $p.Value
+                    if ($null -eq $value) { $value = [DBNull]::Value }
+                    elseif ($value -is [datetime]) { $value = $value.ToString("yyyy-MM-dd HH:mm:ss") }
+                    $cmd.Parameters.AddWithValue("@$($p.Key)", $value) | Out-Null
+                }
+            }
+            # New-Object : le type n'existe qu'une fois PSSQLite importé
+            $adapter = New-Object -TypeName System.Data.SQLite.SQLiteDataAdapter -ArgumentList $cmd
+            [void]$adapter.Fill($ds)
+        }
+        finally {
+            if ($null -ne $adapter) { $adapter.Dispose() }
+            if ($null -ne $cmd) { $cmd.Dispose() }
+        }
+
+        if ($ds.Tables.Count -eq 0 -or $ds.Tables[0].Rows.Count -eq 0) { return $null }
+        $table = $ds.Tables[0]
+        $rows = [System.Collections.Generic.List[object]]::new()
+        foreach ($row in $table.Rows) {
+            $o = [psobject]::new()
+            foreach ($column in $table.Columns) {
+                $value = $null
+                if (-not $row.IsNull($column)) { $value = $row[$column] }
+                $o.PSObject.Properties.Add([System.Management.Automation.PSNoteProperty]::new($column.ColumnName, $value))
+            }
+            $rows.Add($o)
+        }
+        return $rows.ToArray()
+    }
+
+    # Exécute une requête SQL paramétrée (protection anti-injection par paramètres @nom).
     [object[]] Query([string] $sql, [hashtable] $parameters) {
         $this.LastError = $null
         if (-not $this.IsConnected()) {
@@ -104,14 +151,9 @@ class DataBaseManager {
 
         $result = $null
         try {
-            # ErrorAction Stop : toute erreur SQL passe par le catch (LastError renseigné) ;
+            # toute erreur SQL passe par le catch (LastError renseigné) ;
             # le catch décide ensuite de lever (ThrowOnError) ou d'afficher et renvoyer $null
-            if ($null -ne $parameters) {
-                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql -SqlParameters $parameters -ErrorAction Stop
-            }
-            else {
-                $result = Invoke-SqliteQuery -SQLiteConnection $this.Connection -Query $sql -ErrorAction Stop
-            }
+            $result = $this.ExecuteRows($sql, $parameters)
         }
         catch {
             $this.LastError = $_.Exception.Message
@@ -149,6 +191,15 @@ class DataBaseManager {
     }
 
     # --- Utilitaires métier ---
+
+    # Lignes insérées, modifiées ou supprimées (déclencheurs compris) depuis l'ouverture de la
+    # connexion courante ; 0 hors connexion. Ne touche pas à LastError.
+    [long] TotalChanges() {
+        if (-not $this.IsConnected()) {
+            return 0
+        }
+        return $this.ExecuteRows('SELECT total_changes() AS n;', $null)[0].n
+    }
 
     [bool] TableExists([string] $tableName) {
         $result = $this.Query(

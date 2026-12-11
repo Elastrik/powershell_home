@@ -521,7 +521,15 @@ class SchedulerTask {
     [string] $ProfileName
 
     SchedulerTask() {
-        $this.Name = $global:scheduler_task_name
+        $this.Init($global:scheduler_task_name)
+    }
+
+    SchedulerTask([string] $name) {
+        $this.Init($name)
+    }
+
+    hidden [void] Init([string] $name) {
+        $this.Name = $name
         $this.RunnerPath = Join-Path $global:core_scheduler 'runner.ps1'
         $this.ProfileName = $global:profile_name
     }
@@ -530,10 +538,43 @@ class SchedulerTask {
         return Get-ScheduledTask -TaskName $this.Name -ErrorAction SilentlyContinue
     }
 
+    # comparaison de chemins insensible a la casse ; $false si l'un est vide ou invalide
+    static [bool] SamePath([string] $a, [string] $b) {
+        if ([string]::IsNullOrWhiteSpace($a) -or [string]::IsNullOrWhiteSpace($b)) { return $false }
+        try {
+            return [string]::Equals([System.IO.Path]::GetFullPath($a), [System.IO.Path]::GetFullPath($b), [System.StringComparison]::OrdinalIgnoreCase)
+        }
+        catch { return $false }
+    }
+
+    # lit le runner / profil enregistres dans l'action de la tache Windows
+    static [pscustomobject] ReadAction([object] $task) {
+        $runner = $null
+        $taskProfile = $null
+        $actionArgs = $task.Actions[0].Arguments
+        if ($actionArgs) {
+            $m = [regex]::Match($actionArgs, '-File\s+"([^"]+)"')
+            if ($m.Success) { $runner = $m.Groups[1].Value }
+            $m = [regex]::Match($actionArgs, '-ProfileName\s+"([^"]+)"')
+            if ($m.Success) { $taskProfile = $m.Groups[1].Value }
+        }
+        return [pscustomobject]@{ RunnerPath = $runner; TaskProfile = $taskProfile }
+    }
+
+    # tache etrangere : runner different (casse ignoree) ou profil different, ou action illisible
+    hidden [bool] IsForeign([object] $task) {
+        $a = [SchedulerTask]::ReadAction($task)
+        return ((-not [SchedulerTask]::SamePath($a.RunnerPath, $this.RunnerPath)) -or ($a.TaskProfile -ne $this.ProfileName))
+    }
+
     # enregistre la tache si absente, sinon l'active
     [void] Enable() {
         $t = $this.GetTask()
         if ($null -ne $t) {
+            if ($this.IsForeign($t)) {
+                $a = [SchedulerTask]::ReadAction($t)
+                throw "Tache $($this.Name) : runner enregistre $($a.RunnerPath) (profil $($a.TaskProfile)), attendu $($this.RunnerPath) (profil $($this.ProfileName)). Desinscrire la tache ou changer son nom."
+            }
             Enable-ScheduledTask -TaskName $this.Name -ErrorAction Stop | Out-Null
             return
         }
@@ -548,7 +589,12 @@ class SchedulerTask {
     }
 
     [void] Disable() {
-        if ($null -ne $this.GetTask()) {
+        $t = $this.GetTask()
+        if ($null -ne $t) {
+            if ($this.IsForeign($t)) {
+                $a = [SchedulerTask]::ReadAction($t)
+                throw "Tache $($this.Name) : runner enregistre $($a.RunnerPath) (profil $($a.TaskProfile)), attendu $($this.RunnerPath) (profil $($this.ProfileName)). Desinscrire la tache ou changer son nom."
+            }
             Disable-ScheduledTask -TaskName $this.Name -ErrorAction Stop | Out-Null
         }
     }
@@ -571,9 +617,11 @@ class SchedulerTask {
             return [pscustomobject]@{
                 TaskName = $this.Name; Exists = $false; Active = $false; State = 'Absent'
                 LastRunTime = $null; NextRunTime = $null; LastTaskResult = $null
+                RunnerPath = $null; TaskProfile = $null; Foreign = $false
             }
         }
         $i = Get-ScheduledTaskInfo -TaskName $this.Name -ErrorAction SilentlyContinue
+        $a = [SchedulerTask]::ReadAction($t)
         return [pscustomobject]@{
             TaskName       = $this.Name
             Exists         = $true
@@ -582,6 +630,31 @@ class SchedulerTask {
             LastRunTime    = $i.LastRunTime
             NextRunTime    = $i.NextRunTime
             LastTaskResult = $i.LastTaskResult
+            RunnerPath     = $a.RunnerPath
+            TaskProfile    = $a.TaskProfile
+            Foreign        = $this.IsForeign($t)
         }
+    }
+
+    # autres taches PSH-Scheduler-* (hors tache courante), classees par rapport a l'installation courante
+    static [object[]] ListOthers() {
+        $ref = [SchedulerTask]::New()
+        $tasks = @(Get-ScheduledTask -TaskName 'PSH-Scheduler-*' -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -ne $global:scheduler_task_name } | Sort-Object TaskName)
+        $result = @()
+        foreach ($t in $tasks) {
+            $a = [SchedulerTask]::ReadAction($t)
+            $sameRunner = [SchedulerTask]::SamePath($a.RunnerPath, $ref.RunnerPath)
+            $class = 'autre installation'
+            if ($sameRunner -and $a.TaskProfile -eq $ref.ProfileName) { $class = 'orpheline' }
+            elseif ($sameRunner) { $class = 'autre profil' }
+            $result += [pscustomobject]@{
+                Name        = $t.TaskName
+                Class       = $class
+                RunnerPath  = $a.RunnerPath
+                TaskProfile = $a.TaskProfile
+                Active      = ([string]$t.State -ne 'Disabled')
+            }
+        }
+        return $result
     }
 }

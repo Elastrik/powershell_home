@@ -1,0 +1,28 @@
+{
+  "loot": {
+    "rarityWeights": { "1": 60, "2": 30, "3": 10 },
+    "depthBonus": 0.05,
+    "treasure": { "minRarity": 2, "octetsMin": 30, "octetsMax": 80 }
+  },
+  "items": [
+    { "key": "rusty_dagger",     "label": "Dague rouillée",         "slot": "weapon",     "rarity": 1, "minDepth": 0, "price": 30,  "stats": { "atk": 2 } },
+    { "key": "short_sword",      "label": "Épée courte",            "slot": "weapon",     "rarity": 2, "minDepth": 2, "price": 70,  "stats": { "atk": 4 } },
+    { "key": "regex_wand",       "label": "Baguette regex",         "slot": "weapon",     "rarity": 2, "minDepth": 3, "price": 80,  "stats": { "atk": 3, "crit": 10 } },
+    { "key": "defrag_axe",       "label": "Hache du défragmenteur", "slot": "weapon",     "rarity": 3, "minDepth": 6, "price": 150, "stats": { "atk": 7, "dodge": -5 } },
+    { "key": "leather_vest",     "label": "Gilet de cuir",          "slot": "armor",      "rarity": 1, "minDepth": 0, "price": 30,  "stats": { "def": 2 } },
+    { "key": "chainmail",        "label": "Cotte de mailles",       "slot": "armor",      "rarity": 2, "minDepth": 3, "price": 80,  "stats": { "def": 4 } },
+    { "key": "checksum_plate",   "label": "Armure checksum",        "slot": "armor",      "rarity": 3, "minDepth": 6, "price": 150, "stats": { "def": 6, "spd": -2 } },
+    { "key": "cache_ring",       "label": "Anneau du cache",        "slot": "accessory",  "rarity": 2, "minDepth": 1, "price": 70,  "stats": { "dodge": 10 } },
+    { "key": "recursion_amulet", "label": "Amulette de récursion",  "slot": "accessory",  "rarity": 2, "minDepth": 2, "price": 80,  "perks": { "healOnWin": 2 } },
+    { "key": "devnull_talisman", "label": "Talisman /dev/null",     "slot": "accessory",  "rarity": 3, "minDepth": 5, "price": 120, "perks": { "nullChance": 10 } },
+    { "key": "leaky_purse",      "label": "Bourse percée",          "slot": "accessory",  "rarity": 1, "minDepth": 0, "price": 50,  "perks": { "octetBonus": 20 } },
+    { "key": "potion",           "label": "Potion de soin",         "slot": "consumable", "rarity": 1, "minDepth": 0, "price": 20,  "usableIn": "both",   "effect": { "type": "heal", "pct": 30 } },
+    { "key": "big_potion",       "label": "Grande potion",          "slot": "consumable", "rarity": 2, "minDepth": 3, "price": 55,  "usableIn": "both",   "effect": { "type": "heal", "pct": 100 } },
+    { "key": "frag_bomb",        "label": "Bombe à fragmentation",  "slot": "consumable", "rarity": 2, "minDepth": 1, "price": 35,  "usableIn": "combat", "effect": { "type": "damage", "value": 25 } },
+    { "key": "poison_vial",      "label": "Fiole de poison",        "slot": "consumable", "rarity": 1, "minDepth": 0, "price": 20,  "usableIn": "combat", "effect": { "type": "poison", "power": 4, "turns": 3 } },
+    { "key": "rage_elixir",      "label": "Élixir de rage",         "slot": "consumable", "rarity": 1, "minDepth": 0, "price": 25,  "usableIn": "combat", "effect": { "type": "rage", "power": 5 } },
+    { "key": "firewall_scroll",  "label": "Parchemin pare-feu",     "slot": "consumable", "rarity": 1, "minDepth": 0, "price": 25,  "usableIn": "combat", "effect": { "type": "block", "power": 15 } },
+    { "key": "escape_scroll",    "label": "Parchemin de fuite",     "slot": "consumable", "rarity": 1, "minDepth": 0, "price": 20,  "usableIn": "combat", "effect": { "type": "escape" } },
+    { "key": "skeleton_key",     "label": "Clé squelette",          "slot": "consumable", "rarity": 2, "minDepth": 0, "price": 40,  "usableIn": "floor",  "effect": { "type": "key" } }
+  ]
+}

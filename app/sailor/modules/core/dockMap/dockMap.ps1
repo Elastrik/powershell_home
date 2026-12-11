@@ -1,4 +1,4 @@
-﻿
+
 class DockMap {
     static [System.Collections.Generic.List[String]]    $dockLocations
 
@@ -19,6 +19,7 @@ class DockMap {
             Write-Host $_
         }
     }
+
     # Chemin absolu sans separateur final (sauf racine type C:\)
     static [string] normalize([string] $path) {
         if ([string]::IsNullOrWhiteSpace($path)) { return '' }
@@ -44,6 +45,7 @@ class DockMap {
 
         return [DockMap]::containsPath($path)
     }
+
     static [void] addDock([string] $path) {
         if ($null -eq [DockMap]::dockLocations) {
             [DockMap]::init()
@@ -59,6 +61,7 @@ class DockMap {
             [DockMap]::dockLocations.Add($n)
         }
     }
+
     static [void] removeDock([string] $path) {
         if ($null -eq [DockMap]::dockLocations) {
             [DockMap]::init()
@@ -102,66 +105,72 @@ class DockMap {
 }
 
 class DockMapRenderer {
-    static [void] RenderDockMap() {
+    # lignes body de la carte des ports
+    static [object[]] MapLines() {
         if ($null -eq [DockMap]::dockLocations) { [DockMap]::init() }
 
         $current = (Get-Location).Path
-
-        Write-Host ""
-        Write-Host " ╔══════════════════════════════════════════  " -ForegroundColor DarkYellow
-        Write-Host " ║" -ForegroundColor DarkYellow -NoNewLine
-        Write-Host "    ~  C A R T E   D E S   P O R T S  ~"          -ForegroundColor Magenta
-        Write-Host " ╠══════════════════════════════════════════  " -ForegroundColor DarkYellow
-        Write-Host " ║" -ForegroundColor DarkYellow
-        Write-Host " ║--> Emplacement actuel :" -ForegroundColor DarkYellow
-        Write-Host " ║" -ForegroundColor DarkYellow -NoNewLine
-        Write-Host "   $current"              -ForegroundColor White
-        Write-Host " ║" -ForegroundColor DarkYellow
-        Write-Host " ║~~ Ports connus :"         -ForegroundColor Yellow
-        Write-Host " ║" -ForegroundColor DarkYellow
+        $side = @{ text = ' ║'; color = 'DarkYellow' }
+        $lines = @(
+            @{ text = ' ╔══════════════════════════════════════════  '; color = 'DarkYellow' }
+            @{ segments = @($side, @{ text = '    ~  C A R T E   D E S   P O R T S  ~'; color = 'Magenta' }) }
+            @{ text = ' ╠══════════════════════════════════════════  '; color = 'DarkYellow' }
+            $side
+            @{ text = ' ║--> Emplacement actuel :'; color = 'DarkYellow' }
+            @{ segments = @($side, @{ text = "   $current"; color = 'White' }) }
+            $side
+            @{ text = ' ║~~ Ports connus :'; color = 'Yellow' }
+            $side
+        )
 
         $closest = [DockMap]::closestDock($current)
         $inDock = [DockMap]::isDock($current)
 
-        [DockMap]::dockLocations | ForEach-Object {
-            $dock = $_
+        foreach ($dock in @([DockMap]::dockLocations)) {
             $isCurrent = [string]::Equals([DockMap]::normalize($dock), [DockMap]::normalize($current), [StringComparison]::OrdinalIgnoreCase)
 
             $color = if ($isCurrent) { "Green" } else { "White" }
             $tag = if ($isCurrent) { " ◄ vous êtes ici" } else { "" }
 
-            Write-Host " ║> " -ForegroundColor Yellow -NoNewline
-            Write-Host $dock  -ForegroundColor $color -NoNewline
-            Write-Host $tag   -ForegroundColor Green
+            $lines += @{ segments = @(
+                    @{ text = ' ║> '; color = 'Yellow' }
+                    @{ text = $dock; color = $color }
+                    @{ text = $tag; color = 'Green' }
+                ) }
         }
 
-        Write-Host " ║" -ForegroundColor DarkYellow
-        Write-Host " ╠≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈" -ForegroundColor DarkYellow
+        $lines += $side
+        $lines += @{ text = ' ╠≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈'; color = 'DarkYellow' }
         if (-not $inDock -and $closest -ne "") {
-            Write-Host " ║  Port le plus proche : " -ForegroundColor DarkGray -NoNewline
-            Write-Host $closest                   -ForegroundColor Green
+            $lines += @{ segments = @(@{ text = ' ║  Port le plus proche : '; color = 'DarkGray' }, @{ text = $closest; color = 'Green' }) }
         }
         elseif ($inDock) {
-            Write-Host " ║  " -ForegroundColor DarkYellow -NoNewLine
-            Write-Host "Vous êtes dans un port !" -ForegroundColor Magenta
+            $lines += @{ segments = @(@{ text = ' ║  '; color = 'DarkYellow' }, @{ text = 'Vous êtes dans un port !'; color = 'Magenta' }) }
         }
         else {
-            Write-Host " ║ " -ForegroundColor DarkYellow -NoNewLine
-            Write-Host "Aucun port enregistré."   -ForegroundColor Red
+            $lines += @{ segments = @(@{ text = ' ║ '; color = 'DarkYellow' }, @{ text = 'Aucun port enregistré.'; color = 'Red' }) }
         }
-        Write-Host " ╚≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈" -ForegroundColor DarkYellow
-        Write-Host ""
-
-        read-Host "[Entrée pour continuer]"
+        $lines += @{ text = ' ╚≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈≈'; color = 'DarkYellow' }
+        return $lines
     }
 }
 
+class DockMapMenu {
+    static [string] Menu() {
+        return [SailorScreen]::Json('~~ CARTE ~~', 'Ports connus', 'DarkYellow', @([SailorScreen]::Back('Retour')), [DockMapRenderer]::MapLines())
+    }
+
+    static [void] Show() {
+        [void][SailorScreen]::Choose([DockMapMenu]::Menu())
+    }
+}
 Class DockMenu {
     static [string] main() {
         $menu = @{
             title    = "~~ PORT ~~"
             subtitle = "Bienvenue au port [$((Get-Location).Path)]"
             color    = "Green"
+            mode     = "select"
             options  = @()
         }
         $optionIndex = 1
@@ -176,10 +185,11 @@ Class DockMenu {
 
         
         $options = @{
-            key     = "R"
-            label   = "Retour"
-            command = "back"
-            color   = "Gray"
+            key      = "R"
+            label    = "Retour"
+            command  = "back"
+            color    = "Gray"
+            catchAll = $true
         }
         $menu.options += $options
 

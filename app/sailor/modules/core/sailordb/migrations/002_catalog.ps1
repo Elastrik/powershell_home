@@ -1,4 +1,4 @@
-﻿@{
+@{
     Version = 2
     Name    = 'catalog'
     Up      = {
@@ -6,7 +6,7 @@
         $db.Query("CREATE TABLE IF NOT EXISTS item_effect (key TEXT PRIMARY KEY, app TEXT NOT NULL, label TEXT NOT NULL, format TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('flag','modifier','data')), base INTEGER, max INTEGER, requires TEXT);") | Out-Null
         $db.Query("CREATE TABLE IF NOT EXISTS item (name TEXT PRIMARY KEY, description TEXT, price INTEGER NOT NULL DEFAULT 0, category TEXT, metadata TEXT NOT NULL DEFAULT '{}', seed_quantity INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0);") | Out-Null
 
-        $f = Join-Path $global:sailor_db_module_path 'seed/catalog.json'
+        $f = $global:sailor_catalog_path
         if (-not (Test-Path -LiteralPath $f)) { return $false }
         $cat = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
 

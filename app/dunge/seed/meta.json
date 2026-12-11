@@ -1,0 +1,20 @@
+{
+  "Effects": {
+    "DungeHpBonus":      { "app": "dunge", "label": "PV max au départ",        "format": "+{0} PV", "short": "+{0} PV max au départ",                         "kind": "modifier", "max": 100 },
+    "DungeAtkBonus":     { "app": "dunge", "label": "Attaque au départ",       "format": "+{0} ATK", "short": "+{0} ATK au départ",                        "kind": "modifier", "max": 10 },
+    "DungeStartOctets":  { "app": "dunge", "label": "Octets au départ",        "format": "+{0} octets", "short": "+{0} octets au départ",                     "kind": "modifier", "max": 250 },
+    "DungeStartPotion":  { "app": "dunge", "label": "Potions au départ",       "format": "+{0} potion(s)", "short": "+{0} potion(s) au départ",                  "kind": "modifier", "max": 3 },
+    "DungeMerchantLuck": { "app": "dunge", "label": "Chance de marchand",      "format": "+{0} %", "short": "+{0} % de chance de marchand",                          "kind": "modifier", "max": 20 },
+    "DungeSkeletonKey":  { "app": "dunge", "label": "Clé squelette au départ", "format": "Une clé squelette à chaque run",  "kind": "flag" },
+    "DungeClassReroll":  { "app": "dunge", "label": "Nouveaux tirages de classe", "format": "+{0} tirage(s)", "short": "+{0} tirage(s) de classe",                "kind": "modifier", "max": 2 }
+  },
+  "ItemsAvailable": [
+    { "name": "Cœur de secours", "rarity": 1,        "description": "+10 PV max à chaque run",        "price": 150, "quantity": 10, "category": "dunge", "Metadata": { "DungeHpBonus": 10 } },
+    { "name": "Pierre à aiguiser", "rarity": 2,      "description": "+1 ATK à chaque run",            "price": 250, "quantity": 10, "category": "dunge", "Metadata": { "DungeAtkBonus": 1 } },
+    { "name": "Réserve d'octets", "rarity": 1,       "description": "+25 octets au départ",           "price": 100, "quantity": 10, "category": "dunge", "Metadata": { "DungeStartOctets": 25 } },
+    { "name": "Sacoche de potions", "rarity": 2,     "description": "Une potion de plus au départ",   "price": 200, "quantity": 3,  "category": "dunge", "Metadata": { "DungeStartPotion": 1 } },
+    { "name": "Enseigne du colporteur", "rarity": 1, "description": "+2 % de chance de marchand",     "price": 120, "quantity": 10, "category": "dunge", "Metadata": { "DungeMerchantLuck": 2 } },
+    { "name": "Passe-partout gravé", "rarity": 3,    "description": "Une clé squelette à chaque run", "price": 600, "quantity": 1,  "category": "dunge", "Metadata": { "DungeSkeletonKey": true } },
+    { "name": "Dé de réindexation", "rarity": 3,     "description": "Un nouveau tirage de classe à chaque run", "price": 300, "quantity": 2, "category": "dunge", "Metadata": { "DungeClassReroll": 1 } }
+  ]
+}

@@ -1,0 +1,6 @@
+[
+  { "symbol": "BTC", "name": "Bitcoin",  "provider": "binance", "ref": "BTCUSDT", "color": "Yellow" },
+  { "symbol": "ETH", "name": "Ethereum", "provider": "binance", "ref": "ETHUSDT", "color": "Cyan" },
+  { "symbol": "SOL", "name": "Solana",   "provider": "binance", "ref": "SOLUSDT", "color": "Magenta" },
+  { "symbol": "BNB", "name": "BNB",      "provider": "binance", "ref": "BNBUSDT", "color": "DarkYellow" }
+]

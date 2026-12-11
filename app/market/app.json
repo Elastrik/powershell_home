@@ -1,0 +1,7 @@
+{
+  "label": "Marché",
+  "requires": ["menu", "database", "economy", "marketdata"],
+  "entries": [
+    { "key": "M", "label": "Marché", "command": "market" }
+  ]
+}

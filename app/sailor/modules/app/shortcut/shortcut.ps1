@@ -186,7 +186,7 @@ class Shortcut {
     }
 
     [void] Shop() {
-        Merchant -App shortcut
+        Merchant -Category shortcut
     }
 
     # Ouvre le shortcut n (Explorateur ou terminal) puis calcule la recompense
@@ -224,8 +224,8 @@ class Shortcut {
         }
         else {
             $gain = [Math]::Min([Treasure]::RollGain($bag.GetModifier("ShortcutGoldBonus")), $remaining)
-            $wallet.AddValue($gain)
-            $this.Store.AddEarned($day, $gain)
+            $rewards = $this.Store
+            Invoke-EconomyLinked -Store $rewards.Db -Amount $gain -Label 'Gain' -Body { $rewards.AddEarned($day, $gain) }.GetNewClosure()
             $remaining -= $gain
             Write-Host "+$gain $devise" -ForegroundColor Yellow
 
@@ -239,8 +239,7 @@ class Shortcut {
                 else {
                     $amount = [Math]::Min([int]$chest.amount, $remaining)
                     if ($amount -gt 0) {
-                        $wallet.AddValue($amount)
-                        $this.Store.AddEarned($day, $amount)
+                        Invoke-EconomyLinked -Store $rewards.Db -Amount $amount -Label 'Gain' -Body { $rewards.AddEarned($day, $amount) }.GetNewClosure()
                         Write-Host "Tresor ($($chest.kind)) ! +$amount $devise" -ForegroundColor Magenta
                     }
                 }
@@ -268,6 +267,7 @@ class Shortcut {
             title    = "Shortcuts"
             subtitle = "ouverture : $mode"
             color    = "Cyan"
+            mode     = "select"
             options  = @()
         }
         $i = 1
@@ -291,20 +291,22 @@ class Shortcut {
         }
         $menu.options += @{ key = "S"; label = "Boutique"; command = "exit"; color = "DarkYellow" }
         $menu.options += @{ key = "?"; label = "Aide"; command = "exit"; color = "Cyan" }
-        $menu.options += @{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray" }
+        $menu.options += @{ key = "Q"; label = "Quitter"; command = "exit"; color = "Gray"; catchAll = $true }
         return $menu | ConvertTo-Json -Depth 5
     }
 
+    [object[]] HelpLines() {
+        return @(
+            "Principe : dossiers favoris ouverts par numero (Explorateur, ou terminal si debloque)."
+            "Chaque ouverture rapporte un gain (plafonne par jour), avec une chance de tresor."
+            "Touches : <numero> ouvre le dossier, T bascule Explorateur/Terminal, D supprime, S boutique, Q quitte."
+            "Echap quitte le menu."
+            "Commandes : shortcut <chemin>|.   shortcut <n>   ls   rm <n>   label <n> <nom>   shop"
+        )
+    }
+
     [void] ShowHelp() {
-        Write-Host ""
-        Write-Host "~~ AIDE SHORTCUT ~~" -ForegroundColor Cyan
-        Write-Host "Principe : dossiers favoris ouverts par numero (Explorateur, ou terminal si debloque)."
-        Write-Host "Chaque ouverture rapporte un gain (plafonne par jour), avec une chance de tresor."
-        Write-Host "Touches : <numero> ouvre le dossier, T bascule Explorateur/Terminal, D supprime, S boutique, Q quitte."
-        Write-Host "Toute autre touche (ou Entree) quitte le menu."
-        Write-Host "Commandes : shortcut <chemin>|.   shortcut <n>   ls   rm <n>   label <n> <nom>   shop"
-        Write-Host ""
-        Read-Host 'Entree pour continuer' | Out-Null
+        [void][SailorScreen]::Choose([SailorScreen]::Json('~~ AIDE SHORTCUT ~~', 'Aide', 'Cyan', @([SailorScreen]::Back('Retour')), $this.HelpLines()))
     }
 
     [string] GetDeleteMenuJson() {
@@ -313,6 +315,7 @@ class Shortcut {
             title    = "Supprimer un shortcut"
             subtitle = "choisir le shortcut a supprimer"
             color    = "Red"
+            mode     = "select"
             options  = @()
         }
         $i = 1
@@ -325,7 +328,7 @@ class Shortcut {
             }
             $i++
         }
-        $menu.options += @{ key = "Q"; label = "Retour"; command = "exit"; color = "Gray" }
+        $menu.options += @{ key = "Q"; label = "Retour"; command = "exit"; color = "Gray"; catchAll = $true }
         return $menu | ConvertTo-Json -Depth 5
     }
 
@@ -338,6 +341,7 @@ class Shortcut {
             }
             $menu = [Menu]::New($this.GetDeleteMenuJson())
             $choice = ([string]$menu.Show()).Trim().ToUpper()
+            if ([SailorScreen]::BadNumber($menu, $choice)) { continue }
             if ($choice -match '^\d+$') {
                 $s = $this.GetByIndex([int]$choice)
                 if ($null -eq $s) { continue }
@@ -355,6 +359,7 @@ class Shortcut {
         while ($choice -ne "Q") {
             $menu = [Menu]::New($this.GetMenuJson())
             $choice = ([string]$menu.Show()).Trim().ToUpper()
+            if ([SailorScreen]::BadNumber($menu, $choice)) { continue }
             if ($choice -match '^\d+$') {
                 $this.Open([int]$choice)
                 $choice = "Q"

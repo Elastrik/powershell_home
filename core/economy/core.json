@@ -1,0 +1,4 @@
+{
+  "label": "Économie",
+  "requires": ["database", "menu"]
+}

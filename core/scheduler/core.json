@@ -1,0 +1,4 @@
+{
+  "label": "Tâches planifiées",
+  "requires": ["database", "menu"]
+}

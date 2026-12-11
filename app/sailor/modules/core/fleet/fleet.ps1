@@ -49,50 +49,110 @@ class FleetGuard {
             }
         }
 
-        # depot git : le dossier ou un ancetre contient .git
-        $cur = $p
-        while (-not [string]::IsNullOrEmpty($cur)) {
-            if (Test-Path -LiteralPath (Join-Path $cur '.git')) { return "Dossier interdit ($label) : depot git ($cur)" }
-            $parent = [IO.Path]::GetDirectoryName($cur)
-            if ([string]::IsNullOrEmpty($parent) -or $parent -eq $cur) { break }
-            $cur = $parent
+        # depot git : le dossier ou un ancetre contient .git (respecte AllowedOverride)
+        if (-not $overridden) {
+            $cur = $p
+            while (-not [string]::IsNullOrEmpty($cur)) {
+                if (Test-Path -LiteralPath (Join-Path $cur '.git')) { return "Dossier interdit ($label) : depot git ($cur)" }
+                $parent = [IO.Path]::GetDirectoryName($cur)
+                if ([string]::IsNullOrEmpty($parent) -or $parent -eq $cur) { break }
+                $cur = $parent
+            }
         }
         return ''
     }
 
-    static [string] CheckSite([hashtable] $site, [string] $type) {
+    # Controle de A d'un chantier ; '' si valide. Un dossier = un chantier non termine.
+    static [string] CheckSite([hashtable] $site) {
         $a = [DockMap]::normalize([string]$site.path)
         if ($a -eq '') { return 'Dossier (A) requis' }
-        $b = ''
-        $isCargo = ($type -eq 'cargo')
-        if ($isCargo) {
-            $b = [DockMap]::normalize([string]$site.target_path)
-            if ($b -eq '') { return 'Destination (B) requise pour un cargo' }
-        }
-
         $m = [FleetGuard]::CheckPath($a, 'A')
         if ($m -ne '') { return $m }
 
-        if ($isCargo) {
-            $m = [FleetGuard]::CheckPath($b, 'B')
-            if ($m -ne '') { return $m }
-            if ($a.Equals($b, [StringComparison]::OrdinalIgnoreCase)) { return 'A et B sont identiques' }
-            if ([FleetGuard]::IsUnder($b, $a)) { return 'A est un ancetre de B' }
-            if ([FleetGuard]::IsUnder($a, $b)) { return 'B est un ancetre de A' }
-        }
-
         $ex = [long]-1
-        if ($site.ContainsKey('boat_id') -and $null -ne $site.boat_id) { $ex = [long]$site.boat_id }
-        $db = [SailorDb]::GetInstance()
-
-        $r = @($db.Query("SELECT b.name AS name FROM fleet_site s JOIN fleet_boat b ON b.id = s.boat_id WHERE s.status = 'active' AND s.path = @p COLLATE NOCASE AND s.boat_id <> @b", @{ p = $a; b = $ex }))
-        if ($r.Count -gt 0) { return "Dossier deja en chantier (bateau $($r[0].name))" }
-
-        if ($isCargo) {
-            $r = @($db.Query("SELECT b.name AS name FROM fleet_site s JOIN fleet_boat b ON b.id = s.boat_id WHERE s.status = 'active' AND b.type = 'cargo' AND s.path = @pb COLLATE NOCASE AND s.target_path = @pa COLLATE NOCASE AND s.boat_id <> @b", @{ pa = $a; pb = $b; b = $ex }))
-            if ($r.Count -gt 0) { return "Route inverse deja active (bateau $($r[0].name))" }
-        }
+        if ($site.ContainsKey('id') -and $null -ne $site.id) { $ex = [long]$site.id }
+        $r = @([SailorDb]::GetInstance().Query("SELECT id FROM fleet_site WHERE status IN ('active','suspended') AND path = @p COLLATE NOCASE AND id <> @i", @{ p = $a; i = $ex }))
+        if ($r.Count -gt 0) { return 'Dossier deja en chantier : affectez vos bateaux a ce chantier' }
         return ''
+    }
+
+    # Controle de la destination B d'un cargo affecte a $site ; '' si valide
+    static [string] CheckTarget([hashtable] $site, [string] $target, [long] $boatId) {
+        $b = [DockMap]::normalize($target)
+        if ($b -eq '') { return 'Destination (B) requise pour un cargo' }
+        $m = [FleetGuard]::CheckPath($b, 'B')
+        if ($m -ne '') { return $m }
+        $a = [DockMap]::normalize([string]$site.path)
+        if ($a.Equals($b, [StringComparison]::OrdinalIgnoreCase)) { return 'A et B sont identiques' }
+        if ([FleetGuard]::IsUnder($b, $a)) { return 'B est sous A' }
+        if ([FleetGuard]::IsUnder($a, $b)) { return 'B est un ancetre de A' }
+
+        $r = @([SailorDb]::GetInstance().Query("SELECT bt.name AS name FROM fleet_site s JOIN fleet_boat bt ON bt.site_id = s.id WHERE s.status IN ('active','suspended') AND s.path = @pb COLLATE NOCASE AND bt.site_target = @pa COLLATE NOCASE AND bt.id <> @b", @{ pa = $a; pb = $b; b = $boatId }))
+        if ($r.Count -gt 0) { return "Route inverse deja active (bateau $($r[0].name))" }
+        return ''
+    }
+}
+# Items de flotte : catalogue par type de bateau, stock et possession par bateau.
+class FleetItems {
+
+    static [void] EnsureStock([int] $boatId, [string] $type) {
+        [SailorDb]::GetInstance().Query('INSERT OR IGNORE INTO fleet_boat_item (boat_id, item_code, qty_available, qty_owned, spent) SELECT @b, code, seed_quantity, 0, 0 FROM fleet_item WHERE boat_type = @t', @{ b = $boatId; t = $type }) | Out-Null
+    }
+
+    static [hashtable[]] GetStock([int] $boatId) {
+        $list = [System.Collections.Generic.List[hashtable]]::new()
+        $sql = 'SELECT i.code, i.name, i.description, i.price, i.metadata, i.sort_order, s.qty_available, s.qty_owned, s.spent FROM fleet_boat_item s JOIN fleet_item i ON i.code = s.item_code WHERE s.boat_id = @b ORDER BY i.sort_order, i.name'
+        foreach ($r in @([SailorDb]::GetInstance().Query($sql, @{ b = $boatId }))) {
+            $h = [Fleet]::ToHash($r)
+            $md = @{}
+            if (-not [string]::IsNullOrEmpty([string]$h.metadata)) { $md = [hashtable]([SailorDb]::FromJson([string]$h.metadata)) }
+            $h.Metadata = $md
+            $list.Add($h)
+        }
+        return $list.ToArray()
+    }
+
+    static [hashtable] Effects([int] $boatId) {
+        $eff = @{ FleetCapacity = 0; FleetSpeed = 0; FleetValueBonus = 0; FleetBreakReefs = 0 }
+        $sql = 'SELECT i.metadata AS metadata, s.qty_owned AS qty FROM fleet_boat_item s JOIN fleet_item i ON i.code = s.item_code WHERE s.boat_id = @b AND s.qty_owned > 0'
+        foreach ($r in @([SailorDb]::GetInstance().Query($sql, @{ b = $boatId }))) {
+            $md = [hashtable]([SailorDb]::FromJson([string]$r.metadata))
+            foreach ($k in $md.Keys) {
+                $cur = 0
+                if ($eff.ContainsKey($k)) { $cur = [long]$eff[$k] }
+                $eff[$k] = $cur + [long]$md[$k] * [long]$r.qty
+            }
+        }
+        return $eff
+    }
+
+    static [long] Spent([int] $boatId) {
+        return [long][SailorDb]::GetInstance().Scalar('SELECT COALESCE(SUM(spent),0) FROM fleet_boat_item WHERE boat_id = @b', @{ b = $boatId })
+    }
+
+    static [hashtable] Buy([int] $boatId, [string] $code) {
+        $db = [SailorDb]::GetInstance()
+        $br = @($db.Query('SELECT type, name FROM fleet_boat WHERE id = @b', @{ b = $boatId }))
+        if ($br.Count -eq 0) { throw "Bateau introuvable : $boatId" }
+        $type = [string]$br[0].type
+        $boatName = [string]$br[0].name
+
+        $ir = @($db.Query('SELECT i.code, i.name, i.price, i.boat_type, s.qty_available FROM fleet_item i JOIN fleet_boat_item s ON s.item_code = i.code AND s.boat_id = @b WHERE i.code = @c', @{ b = $boatId; c = $code }))
+        if ($ir.Count -eq 0) { throw "Item introuvable : $code" }
+        $item = [Fleet]::ToHash($ir[0])
+        if ([string]$item.boat_type -ne $type) { throw "Item réservé aux bateaux $($item.boat_type)" }
+        if ([long]$item.qty_available -lt 1) { throw "Stock épuisé : $($item.name)" }
+
+        $price = [long]$item.price
+        $w = [Wallet]::GetInstance()
+        if ([long]$w.valeur -lt $price) { throw "Solde insuffisant : $price $($w.devise) requis (solde $($w.valeur) $($w.devise))" }
+
+        Invoke-EconomyLinked -Store $db -Amount (-$price) -Label 'Achat' -Body {
+            $db.Query('UPDATE fleet_boat_item SET qty_available = qty_available - 1, qty_owned = qty_owned + 1, spent = spent + @p WHERE boat_id = @b AND item_code = @c AND qty_available > 0', @{ p = $price; b = $boatId; c = $code }) | Out-Null
+            if ([int]$db.Scalar('SELECT changes()') -lt 1) { throw "Stock épuisé : $($item.name)" }
+        }.GetNewClosure()
+        [Fleet]::GetInstance().AddEvent($boatId, 'info', "${boatName} : $($item.name) acheté pour $price")
+        return @{ code = [string]$item.code; name = [string]$item.name; price = $price }
     }
 }
 
@@ -106,6 +166,7 @@ class Fleet {
         error     = 'Erreur'
     }
     static [hashtable] $Workers = @{}
+    [hashtable] $remCache = @{}
 
     static [Fleet] GetInstance() {
         if ($null -eq $global:sailor_fleet) {
@@ -152,12 +213,16 @@ class Fleet {
     }
 
     # --- chantier : requete publique ---
+    # '' si le dossier n'est pas en chantier (actif ou suspendu), sinon noms des bateaux affectes ('chantier' si aucun)
     static [string] IsSite([string] $path) {
         $n = [DockMap]::normalize($path)
         if ($n -eq '') { return '' }
-        $r = @([SailorDb]::GetInstance().Query("SELECT b.name AS name FROM fleet_site s JOIN fleet_boat b ON b.id = s.boat_id WHERE s.status = 'active' AND s.path = @p COLLATE NOCASE", @{ p = $n }))
-        if ($r.Count -gt 0) { return [string]$r[0].name }
-        return ''
+        $db = [SailorDb]::GetInstance()
+        $s = @($db.Query("SELECT id FROM fleet_site WHERE status IN ('active','suspended') AND path = @p COLLATE NOCASE", @{ p = $n }))
+        if ($s.Count -eq 0) { return '' }
+        $names = @($db.Query('SELECT name FROM fleet_boat WHERE site_id = @s ORDER BY id', @{ s = [long]$s[0].id }) | ForEach-Object { [string]$_.name })
+        if ($names.Count -eq 0) { return 'chantier' }
+        return ($names -join ', ')
     }
 
     static [void] NotifyOnce() {
@@ -170,12 +235,27 @@ class Fleet {
     }
 
     # --- scheduler ---
+    # core requis (app.json) mais non bloquant : sans lui la flotte n'avance qu'à la main
     static [bool] HasScheduler() {
         return [bool](Get-Command Add-SchedulerJob -ErrorAction SilentlyContinue)
     }
 
+    # comment obtenir le core scheduler quand il manque
+    static [string] SchedulerHint() {
+        if (Get-Command Enable-AppsApp -ErrorAction SilentlyContinue) {
+            return 'lancer « Enable-AppsApp -Name sailor » puis redémarrer le terminal'
+        }
+        return 'ajouter « scheduler » à core.txt (après menu et database) puis redémarrer le terminal'
+    }
+
+    # $true si sailor a été désactivée pendant la session : son job ne doit pas être recréé
+    static [bool] IsRetired() {
+        if (-not (Get-Command Get-AppsCatalog -ErrorAction SilentlyContinue)) { return $false }
+        return [bool](Get-AppsCatalog | Where-Object { $_.Name -eq 'sailor' -and -not $_.Enabled })
+    }
+
     static [void] EnsureJob() {
-        if (-not [Fleet]::HasScheduler()) { return }
+        if (-not [Fleet]::HasScheduler() -or [Fleet]::IsRetired()) { return }
         if ($null -ne [Fleet]::GetInstance().GetJob()) { return }
         $script = Join-Path $global:sailor_shipyard_path 'fleet_tick.ps1'
         $n = [int][SailorSettings]::Get('fleet.tick_minutes')
@@ -198,10 +278,33 @@ class Fleet {
     }
 
     # --- lecture ---
+    # Stats effectives en memoire (jamais persistees) : base + items
+    [void] ApplyItems([hashtable] $boat) {
+        $e = [FleetItems]::Effects([int]$boat.id)
+        $boat.base_capacity = [int]$boat.capacity
+        $boat.base_speed = [int]$boat.speed
+        $boat.capacity = [int]$boat.base_capacity + [int]$e.FleetCapacity
+        $boat.speed = [int]$boat.base_speed + [int]$e.FleetSpeed
+        $boat.value_bonus = [int]$e.FleetValueBonus
+        $boat.can_break_reefs = ([long]$e.FleetBreakReefs -gt 0)
+    }
+
+    static [long] WithBonus([long] $value, [int] $bonus) {
+        return [long][Math]::Round($value * (100 + $bonus) / 100)
+    }
+
+    [int] SellPrice([int] $id) {
+        $boat = $this.GetBoat($id)
+        if ($null -eq $boat) { throw "Bateau introuvable : $id" }
+        return [int][Math]::Floor(([long]$boat.purchase_price + [FleetItems]::Spent($id)) / 2)
+    }
+
     [hashtable[]] GetBoats() {
         $list = [System.Collections.Generic.List[hashtable]]::new()
         foreach ($r in @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_boat ORDER BY id'))) {
-            $list.Add([Fleet]::ToHash($r))
+            $h = [Fleet]::ToHash($r)
+            $this.ApplyItems($h)
+            $list.Add($h)
         }
         return $list.ToArray()
     }
@@ -209,11 +312,50 @@ class Fleet {
     [hashtable] GetBoat([int] $id) {
         $r = @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_boat WHERE id = @i', @{ i = $id }))
         if ($r.Count -eq 0) { return $null }
+        $h = [Fleet]::ToHash($r[0])
+        $this.ApplyItems($h)
+        return $h
+    }
+
+    # --- chantiers : lecture ---
+    [hashtable] GetSite([int] $siteId) {
+        $r = @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_site WHERE id = @s', @{ s = $siteId }))
+        if ($r.Count -eq 0) { return $null }
         return [Fleet]::ToHash($r[0])
     }
 
-    [hashtable] GetActiveSite([int] $boatId) {
-        $r = @([SailorDb]::GetInstance().Query("SELECT * FROM fleet_site WHERE boat_id = @b AND status = 'active'", @{ b = $boatId }))
+    # chantiers actifs puis suspendus
+    [hashtable[]] GetSites() {
+        $list = [System.Collections.Generic.List[hashtable]]::new()
+        foreach ($r in @([SailorDb]::GetInstance().Query("SELECT * FROM fleet_site WHERE status IN ('active','suspended') ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, id"))) {
+            $list.Add([Fleet]::ToHash($r))
+        }
+        return $list.ToArray()
+    }
+
+    [hashtable[]] GetSiteBoats([int] $siteId) {
+        $list = [System.Collections.Generic.List[hashtable]]::new()
+        foreach ($r in @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_boat WHERE site_id = @s ORDER BY id', @{ s = $siteId }))) {
+            $h = [Fleet]::ToHash($r)
+            $this.ApplyItems($h)
+            $list.Add($h)
+        }
+        return $list.ToArray()
+    }
+
+    [hashtable[]] GetFreeBoats() {
+        $list = [System.Collections.Generic.List[hashtable]]::new()
+        foreach ($r in @([SailorDb]::GetInstance().Query('SELECT * FROM fleet_boat WHERE site_id IS NULL ORDER BY id'))) {
+            $h = [Fleet]::ToHash($r)
+            $this.ApplyItems($h)
+            $list.Add($h)
+        }
+        return $list.ToArray()
+    }
+
+    # chantier du bateau, quel que soit son statut
+    [hashtable] GetBoatSite([int] $boatId) {
+        $r = @([SailorDb]::GetInstance().Query('SELECT s.* FROM fleet_site s JOIN fleet_boat b ON b.site_id = s.id WHERE b.id = @b', @{ b = $boatId }))
         if ($r.Count -eq 0) { return $null }
         return [Fleet]::ToHash($r[0])
     }
@@ -262,7 +404,7 @@ class Fleet {
         }) | Out-Null
     }
 
-    # --- achat / vente / amelioration ---
+    # --- achat / vente ---
     [hashtable] Buy([string] $type, [string] $name, [string] $homePort) {
         if ($type -ne 'fisher' -and $type -ne 'cargo') { throw "Type de bateau inconnu : '$type'" }
         if ([string]::IsNullOrWhiteSpace($name)) { throw 'Le nom ne peut pas etre vide' }
@@ -286,18 +428,19 @@ class Fleet {
             $spd = [int]$global:sailor_fleet_cargo_speed
         }
 
-        $w.AddValue(-[long]$price)
         $now = [SailorDb]::Now()
-        $db.Query("INSERT INTO fleet_boat (name, type, level, capacity, speed, home_port, location, state, purchase_price, created_at, updated_at) VALUES (@n, @t, 1, @c, @s, @h, @h, 'idle', @p, @now, @now)", @{
-            n = $name; t = $type; c = $cap; s = $spd; h = $port; p = $price; now = $now
-        }) | Out-Null
+        $new = @{}
+        Invoke-EconomyLinked -Store $db -Amount (-[long]$price) -Label 'Achat' -Body {
+            $db.Query("INSERT INTO fleet_boat (name, type, level, capacity, speed, home_port, location, state, purchase_price, created_at, updated_at) VALUES (@n, @t, 1, @c, @s, @h, @h, 'idle', @p, @now, @now)", @{
+                n = $name; t = $type; c = $cap; s = $spd; h = $port; p = $price; now = $now
+            }) | Out-Null
+            $id = $db.Scalar('SELECT id FROM fleet_boat WHERE name = @n', @{ n = $name })
+            if ($null -eq $id) { throw "Achat echoue : bateau non enregistre" }
+            $new.id = [int]$id
+            [FleetItems]::EnsureStock($new.id, $type)
+        }.GetNewClosure()
 
-        $row = @($db.Query('SELECT * FROM fleet_boat WHERE name = @n', @{ n = $name }))
-        if ($row.Count -eq 0) {
-            $w.AddValue([long]$price)
-            throw "Achat echoue : bateau non enregistre"
-        }
-        $boat = [Fleet]::ToHash($row[0])
+        $boat = [Fleet]::ToHash(@($db.Query('SELECT * FROM fleet_boat WHERE id = @i', @{ i = $new.id }))[0])
         $this.AddEvent($boat.id, 'info', "Bateau acheté : $name ($type) pour $price")
         [Fleet]::EnsureJob()
         return $boat
@@ -307,16 +450,14 @@ class Fleet {
         $boat = $this.GetBoat($id)
         if ($null -eq $boat) { throw "Bateau introuvable : $id" }
         if ([string]$boat.state -ne 'idle') { throw "Vente impossible : le bateau n'est pas en attente ($($boat.name))" }
-        if ($null -ne $this.GetActiveSite($id)) { throw "Vente impossible : un chantier est actif ($($boat.name))" }
-        if ([long]$boat.hold_value -ne 0) { throw "Vente impossible : encaissez d'abord la cale ($($boat.name))" }
+        if ($null -ne $boat.site_id) { throw "Vente impossible : retirez d'abord $($boat.name) de son chantier" }
 
-        $amount = [int][Math]::Floor([long]$boat.purchase_price / 2)
+        $amount = $this.SellPrice($id)
         $db = [SailorDb]::GetInstance()
-        $db.InTx({
-            $db.Query('DELETE FROM fleet_site WHERE boat_id = @b', @{ b = $id }) | Out-Null
+        Invoke-EconomyLinked -Store $db -Amount ([long]$amount) -Label 'Vente' -Body {
+            $db.Query('DELETE FROM fleet_boat_item WHERE boat_id = @b', @{ b = $id }) | Out-Null
             $db.Query('DELETE FROM fleet_boat WHERE id = @b', @{ b = $id }) | Out-Null
-        }.GetNewClosure())
-        [Wallet]::GetInstance().AddValue([long]$amount)
+        }.GetNewClosure()
         $this.AddEvent($id, 'info', "Bateau vendu : $($boat.name) pour $amount")
         return $amount
     }
@@ -330,96 +471,138 @@ class Fleet {
         $db.Query('UPDATE fleet_boat SET name = @n, updated_at = @u WHERE id = @i', @{ n = $name; u = [SailorDb]::Now(); i = $id }) | Out-Null
     }
 
-    # Renvoie le cout paye
-    [int] Upgrade([int] $id, [string] $stat) {
-        if ($stat -ne 'capacity' -and $stat -ne 'speed') { throw "Amelioration inconnue : '$stat'" }
-        $boat = $this.GetBoat($id)
-        if ($null -eq $boat) { throw "Bateau introuvable : $id" }
-        $level = [int]$boat.level
-        if ($level -ge [int]$global:sailor_fleet_max_level) { throw "Niveau maximal atteint ($level)" }
-        $cost = [int]$global:sailor_fleet_upgrade_cost * $level
-        $w = [Wallet]::GetInstance()
-        if ([long]$w.valeur -lt $cost) { throw "Solde insuffisant : $cost $($w.devise) requis (solde $($w.valeur) $($w.devise))" }
-
-        $w.AddValue(-[long]$cost)
-        $db = [SailorDb]::GetInstance()
-        $sql = 'UPDATE fleet_boat SET capacity = capacity + 2, level = level + 1, updated_at = @u WHERE id = @i'
-        if ($stat -eq 'speed') { $sql = 'UPDATE fleet_boat SET speed = speed + 1, level = level + 1, updated_at = @u WHERE id = @i' }
-        $db.Query($sql, @{ u = [SailorDb]::Now(); i = $id }) | Out-Null
-        return $cost
-    }
-
     # --- chantiers ---
-    [int] CreateSite([int] $boatId, [string] $path, [string] $targetPath, [string] $stopMode, [object] $tripsPlanned) {
-        $boat = $this.GetBoat($boatId)
-        if ($null -eq $boat) { throw "Bateau introuvable : $boatId" }
-        if ($stopMode -ne 'trips' -and $stopMode -ne 'empty') { throw "Mode d'arret inconnu : '$stopMode'" }
-        if ($null -ne $this.GetActiveSite($boatId)) { throw "Le bateau $($boat.name) a deja un chantier actif" }
-
+    [int] CreateSite([string] $path, [bool] $recursive, [bool] $breakReefs) {
         $a = [DockMap]::normalize($path)
-        $b = ''
-        if ([string]$boat.type -eq 'cargo') { $b = [DockMap]::normalize($targetPath) }
-        $trips = $null
-        if ($stopMode -eq 'trips') {
-            $t = 0
-            if ($null -eq $tripsPlanned -or -not [int]::TryParse([string]$tripsPlanned, [ref]$t) -or $t -lt 1) { throw 'Nombre de voyages invalide (entier >= 1 attendu)' }
-            $trips = $t
-        }
-
-        $site = @{ boat_id = [long]$boatId; path = $a; target_path = $b; stop_mode = $stopMode; trips_planned = $trips }
-        $msg = [FleetGuard]::CheckSite($site, [string]$boat.type)
+        $msg = [FleetGuard]::CheckSite(@{ path = $a })
         if ($msg -ne '') { throw $msg }
 
-        $worker = [Fleet]::GetWorker([string]$boat.type)
-        if ($null -ne $worker) {
-            $msg = [string]$worker.Validate($site)
-            if ($msg -ne '') { throw $msg }
+        if ($breakReefs) {
+            $can = $false
+            foreach ($bt in $this.GetBoats()) {
+                if ([bool]$bt.can_break_reefs) { $can = $true; break }
+            }
+            if (-not $can) { throw 'Il vous faut un Briseroc (marchand du bateau).' }
         }
 
+        $rec = 0
+        if ($recursive) { $rec = 1 }
+        $brk = 0
+        if ($breakReefs) { $brk = 1 }
         $db = [SailorDb]::GetInstance()
-        $db.Query("INSERT INTO fleet_site (boat_id, path, target_path, stop_mode, trips_planned, status, created_at) VALUES (@b, @p, @t, @m, @n, 'active', @c)", @{
-            b = $boatId; p = $a; t = [Fleet]::Nz($b); m = $stopMode; n = [Fleet]::Nz($trips); c = [SailorDb]::Now()
+        $db.Query("INSERT INTO fleet_site (path, recursive, break_reefs, status, created_at) VALUES (@p, @r, @k, 'active', @c)", @{
+            p = $a; r = $rec; k = $brk; c = [SailorDb]::Now()
         }) | Out-Null
-        $sid = $db.Scalar("SELECT id FROM fleet_site WHERE boat_id = @b AND status = 'active'", @{ b = $boatId })
+        $sid = $db.Scalar("SELECT id FROM fleet_site WHERE path = @p COLLATE NOCASE AND status IN ('active','suspended')", @{ p = $a })
         if ($null -eq $sid) { throw 'Pose du chantier echouee (enregistrement impossible)' }
 
         $label = $a
-        if ($b -ne '') { $label = "$a -> $b" }
-        $this.AddEvent($boatId, 'info', "$($boat.name) : chantier pose sur $label")
+        if ($recursive) { $label += ' (sous-dossiers)' }
+        if ($breakReefs) { $label += ' (recifs)' }
+        $this.AddEvent($null, 'info', "Chantier pose sur $label")
         return [int]$sid
     }
 
-    # --- encaissement ---
-    [int] CashIn([int] $id) {
-        $boat = $this.GetBoat($id)
-        if ($null -eq $boat) { throw "Bateau introuvable : $id" }
-        $h = [long]$boat.hold_value
-        $f = [long]$boat.hold_files
-        if ($h -le 0 -and $f -le 0) { return 0 }
+    # Affecte un bateau libre a un chantier ; $target = B (cargo uniquement)
+    [void] AssignBoat([int] $siteId, [int] $boatId, [string] $target) {
+        $site = $this.GetSite($siteId)
+        if ($null -eq $site -or [string]$site.status -eq 'done') { throw "Chantier introuvable : $siteId" }
+        $boat = $this.GetBoat($boatId)
+        if ($null -eq $boat) { throw "Bateau introuvable : $boatId" }
+        if ($null -ne $boat.site_id) { throw "$($boat.name) est deja affecte a un chantier" }
+        if ([string]$boat.state -eq 'error') { throw "$($boat.name) est en erreur : relancez-le d'abord" }
 
+        $b = $null
+        if ([string]$boat.type -eq 'cargo') {
+            $b = [DockMap]::normalize($target)
+            $msg = [FleetGuard]::CheckTarget($site, $b, [long]$boatId)
+            if ($msg -ne '') { throw $msg }
+        }
+
+        $this.SetBoat([long]$boatId, @{ site_id = [long]$siteId; site_target = $b })
+        $label = Split-Path -Leaf ([string]$site.path)
+        if ($null -ne $b) { $label += " -> $b" }
+        $this.AddEvent($boatId, 'info', "$($boat.name) : affecte au chantier $label")
+        [Fleet]::EnsureJob()
+    }
+
+    [void] UnassignBoat([int] $id) { $this.Recall($id) }
+
+    # Renvoie un bateau au port sans toucher a son affectation (suspension)
+    [void] SendHome([hashtable] $boat) {
+        if ([string]$boat.state -eq 'error') { return }
+        $portP = [string]$boat.home_port
+        $loc = [string]$boat.location
+        if ([string]$boat.state -eq 'idle' -and $loc.Equals($portP, [StringComparison]::OrdinalIgnoreCase) -and [string]::IsNullOrEmpty([string]$boat.destination)) { return }
+        $f = @{ cargo_payload = $null }
+        $this.Depart($f, $loc, $portP, 'inbound', $portP)
+        $this.SetBoat([long]$boat.id, $f)
+    }
+
+    [void] SuspendSite([int] $siteId) {
+        $site = $this.GetSite($siteId)
+        if ($null -eq $site -or [string]$site.status -ne 'active') { throw "Chantier non actif : $siteId" }
+        [SailorDb]::GetInstance().Query("UPDATE fleet_site SET status = 'suspended' WHERE id = @s", @{ s = $siteId }) | Out-Null
+        foreach ($b in $this.GetSiteBoats($siteId)) { $this.SendHome($b) }
+        $this.AddEvent($null, 'info', "Chantier $(Split-Path -Leaf ([string]$site.path)) suspendu")
+    }
+
+    [void] ResumeSite([int] $siteId) {
+        $site = $this.GetSite($siteId)
+        if ($null -eq $site -or [string]$site.status -ne 'suspended') { throw "Chantier non suspendu : $siteId" }
+        [SailorDb]::GetInstance().Query("UPDATE fleet_site SET status = 'active' WHERE id = @s", @{ s = $siteId }) | Out-Null
+        [Fleet]::EnsureJob()
+        $this.AddEvent($null, 'info', "Chantier $(Split-Path -Leaf ([string]$site.path)) repris")
+    }
+
+    # Fin manuelle : bateaux retires et rappeles au port
+    [void] EndSite([int] $siteId) {
+        $site = $this.GetSite($siteId)
+        if ($null -eq $site -or [string]$site.status -eq 'done') { throw "Chantier introuvable : $siteId" }
         $db = [SailorDb]::GetInstance()
-        # relatif : sans conflit avec un tick concurrent
-        $db.Query('UPDATE fleet_boat SET hold_value = hold_value - @h, hold_files = hold_files - @f, updated_at = @u WHERE id = @i', @{
-            h = $h; f = $f; u = [SailorDb]::Now(); i = $id
-        }) | Out-Null
+        $db.Query("UPDATE fleet_site SET status = 'done', ended_at = @e WHERE id = @s", @{ e = [SailorDb]::Now(); s = $siteId }) | Out-Null
+        foreach ($b in $this.GetSiteBoats($siteId)) { $this.Recall([int]$b.id) }
 
-        $w = [Wallet]::GetInstance()
-        $w.AddValue($h)
-        $key = 'FishCount'
-        if ([string]$boat.type -eq 'cargo') { $key = 'ParcelCount' }
-        $cur = $w.GetMetadata($key)
-        $n = [long]0
-        if ($null -ne $cur) { $n = [long]$cur }
-        $w.SetMetadata($key, $n + $f)
+        $row = @($db.Query("SELECT COALESCE(SUM(CASE WHEN action IN ('recycled','moved') THEN 1 ELSE 0 END), 0) AS n, COALESCE(SUM(CASE WHEN action = 'reef' THEN 1 ELSE 0 END), 0) AS r, COALESCE(SUM(CASE WHEN action IN ('recycled','moved','reef') THEN value ELSE 0 END), 0) AS v FROM fleet_log WHERE site_id = @s", @{ s = $siteId }))
+        $n = 0
+        $r = 0
+        $v = 0
+        if ($row.Count -gt 0) { $n = [long]$row[0].n; $r = [long]$row[0].r; $v = [long]$row[0].v }
+        $txt = "$n fichier(s)"
+        if ($r -gt 0) { $txt += ", $r recif(s)" }
+        $this.AddEvent($null, 'done', "Chantier $(Split-Path -Leaf ([string]$site.path)) termine — $txt, $v$([Wallet]::GetInstance().devise)")
+    }
+
+    # --- encaissement ---
+    # encaisse le solde d'un chantier (fleet_site.balance) dans le Wallet
+    [int] CashIn([int] $siteId) {
+        $site = $this.GetSite($siteId)
+        if ($null -eq $site) { throw "Chantier introuvable : $siteId" }
+        $h = [long]$site.balance
+        if ($h -le 0) { return 0 }
+
+        # relatif : sans conflit avec un tick concurrent
+        $db = [SailorDb]::GetInstance()
+        Invoke-EconomyLinked -Store $db -Amount $h -Label 'Encaissement' -Body {
+            $db.Query('UPDATE fleet_site SET balance = balance - @h WHERE id = @s', @{ h = $h; s = $siteId }) | Out-Null
+        }.GetNewClosure()
         return [int]$h
     }
 
+    # tous les chantiers, quel que soit leur statut
     [int] CashInAll() {
         $total = 0
-        foreach ($b in $this.GetBoats()) {
-            if ([long]$b.hold_value -gt 0) { $total += $this.CashIn([int]$b.id) }
+        foreach ($r in @([SailorDb]::GetInstance().Query('SELECT id FROM fleet_site WHERE balance > 0'))) {
+            $total += $this.CashIn([int]$r.id)
         }
         return $total
+    }
+
+    # solde cumule des chantiers (tous statuts)
+    [long] TotalBalance() {
+        $v = [SailorDb]::GetInstance().Scalar('SELECT COALESCE(SUM(balance),0) FROM fleet_site')
+        if ($null -eq $v) { return 0 }
+        return [long]$v
     }
 
     # --- machine a etats : ecriture bateau ---
@@ -438,9 +621,14 @@ class Fleet {
         [SailorDb]::GetInstance().Query("UPDATE fleet_boat SET $($sets -join ', ') WHERE id = @i", $p) | Out-Null
     }
 
-    # trip -> cale (relatif), trip remis a 0
-    [void] TripToHold([long] $id) {
-        [SailorDb]::GetInstance().Query('UPDATE fleet_boat SET hold_value = hold_value + trip_value, hold_files = hold_files + trip_files, total_earned = total_earned + trip_value, trip_value = 0, trip_files = 0, updated_at = @u WHERE id = @i', @{
+    # trip -> solde du chantier du bateau (relatif), trip remis a 0
+    # sans chantier : le voyage reste en cours (rien n'est perdu)
+    [void] TripToSite([long] $id) {
+        $db = [SailorDb]::GetInstance()
+        $r = @($db.Query('SELECT site_id FROM fleet_boat WHERE id = @i', @{ i = $id }))
+        if ($r.Count -eq 0 -or $null -eq $r[0].site_id -or $r[0].site_id -is [DBNull]) { return }
+        $db.Query('UPDATE fleet_site SET balance = balance + (SELECT trip_value FROM fleet_boat WHERE id = @i), files_total = files_total + (SELECT trip_files FROM fleet_boat WHERE id = @i), value_total = value_total + (SELECT trip_value FROM fleet_boat WHERE id = @i) WHERE id = @s', @{ i = $id; s = [long]$r[0].site_id }) | Out-Null
+        $db.Query('UPDATE fleet_boat SET total_earned = total_earned + trip_value, trip_value = 0, trip_files = 0, updated_at = @u WHERE id = @i', @{
             u = [SailorDb]::Now(); i = $id
         }) | Out-Null
     }
@@ -452,49 +640,27 @@ class Fleet {
         $f.state = $state
     }
 
-    [void] FinishSite([hashtable] $boat, [hashtable] $site) {
-        $db = [SailorDb]::GetInstance()
-        $db.Query("UPDATE fleet_site SET status = 'done', ended_at = @e WHERE id = @s", @{ e = [SailorDb]::Now(); s = [long]$site.id }) | Out-Null
-        $row = @($db.Query("SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS v FROM fleet_log WHERE site_id = @s AND action IN ('recycled', 'moved')", @{ s = [long]$site.id }))
-        $n = 0
-        $v = 0
-        if ($row.Count -gt 0) { $n = [long]$row[0].n; $v = [long]$row[0].v }
-        $leaf = Split-Path -Leaf ([string]$site.path)
-        $this.AddEvent($boat.id, 'done', "$($boat.name) : chantier $leaf terminé — $n fichier(s), $v")
-    }
-
-    # Apres trips_done++ : renvoie $true si le chantier est termine (event emis)
-    [bool] EndCheck([hashtable] $boat, [hashtable] $site, [long] $files) {
-        $db = [SailorDb]::GetInstance()
-        $db.Query('UPDATE fleet_site SET trips_done = trips_done + 1 WHERE id = @s', @{ s = [long]$site.id }) | Out-Null
-        $done = [long]$site.trips_done + 1
-        $end = $false
-        if ([string]$site.stop_mode -eq 'trips') {
-            if ($done -ge [long]$site.trips_planned) { $end = $true }
-        }
-        else {
-            if (@(Get-ChildItem -LiteralPath ([string]$site.path) -File -ErrorAction SilentlyContinue).Count -eq 0) { $end = $true }
-        }
-        if ($end) {
-            $this.FinishSite($boat, $site)
-            return $true
-        }
-        if ($files -le 0) {
-            $db.Query("UPDATE fleet_site SET status = 'done', ended_at = @e WHERE id = @s", @{ e = [SailorDb]::Now(); s = [long]$site.id }) | Out-Null
-            $this.AddEvent($boat.id, 'warn', "$($boat.name) : Chantier arrêté : plus aucun fichier traitable")
-            return $true
-        }
-        return $false
+    # Reste a faire du chantier (cache par chantier, invalide apres Work/Unload)
+    [int] SiteRemaining([hashtable] $boat, [hashtable] $site) {
+        $k = [string]$site.id
+        if ($this.remCache.ContainsKey($k)) { return [int]$this.remCache[$k] }
+        $n = [int][Fleet]::GetWorker([string]$boat.type).Remaining($site)
+        $this.remCache[$k] = $n
+        return $n
     }
 
     # Une transition pour un bateau (appelee dans InTx)
     [void] Step([hashtable] $b) {
+        $this.ApplyItems($b)
         $id = [long]$b.id
         $type = [string]$b.type
         $state = [string]$b.state
-        $site = $this.GetActiveSite([int]$id)
         $portP = [string]$b.home_port
         $f = @{}
+
+        $site = $this.GetBoatSite([int]$id)
+        if ($null -ne $site -and [string]$site.status -ne 'active') { $site = $null }
+        $isCargo = ($type -eq 'cargo')
 
         $worker = [Fleet]::GetWorker($type)
         if ($null -eq $worker -and ($null -ne $site -or $state -eq 'working' -or $state -eq 'unloading')) {
@@ -505,9 +671,10 @@ class Fleet {
         $bb = ''
         if ($null -ne $site) {
             $a = [DockMap]::normalize([string]$site.path)
-            $bb = [DockMap]::normalize([string]$site.target_path)
+            if ($isCargo) { $bb = [DockMap]::normalize([string]$b.site_target) }
         }
-        $isCargo = ($bb -ne '')
+        $leaf = ''
+        if ($a -ne '') { $leaf = Split-Path -Leaf $a }
 
         foreach ($p in @($b.destination, $a, $bb)) {
             if (-not [string]::IsNullOrEmpty([string]$p)) {
@@ -515,9 +682,17 @@ class Fleet {
             }
         }
 
+        # chantier suspendu, termine ou bateau retire : plus de travail, retour au port
+        if ($null -eq $site -and ($state -eq 'working' -or $state -eq 'unloading')) {
+            $f.cargo_payload = $null
+            $this.Depart($f, [string]$b.location, $portP, 'inbound', $portP)
+            $this.SetBoat($id, $f)
+            return
+        }
+
         switch ($state) {
             'idle' {
-                if ($null -ne $site) { $this.Depart($f, [string]$b.location, $a, 'outbound', $portP) }
+                if ($null -ne $site -and $this.SiteRemaining($b, $site) -gt 0) { $this.Depart($f, [string]$b.location, $a, 'outbound', $portP) }
             }
             { $_ -eq 'outbound' -or $_ -eq 'inbound' } {
                 $dl = [Math]::Max(0, [int]$b.distance_left - [int]$b.speed)
@@ -527,57 +702,79 @@ class Fleet {
                 $f.location = $dest
                 $f.destination = $null
                 if ($state -eq 'outbound') {
-                    if ($null -eq $site) {
-                        $this.Depart($f, $dest, $portP, 'inbound', $portP)
-                    }
+                    if ($null -eq $site) { $this.Depart($f, $dest, $portP, 'inbound', $portP) }
                     elseif ($isCargo -and $dest.Equals($bb, [StringComparison]::OrdinalIgnoreCase)) { $f.state = 'unloading' }
-                    else { $f.state = 'working' }
+                    elseif ($dest.Equals($a, [StringComparison]::OrdinalIgnoreCase)) { $f.state = 'working' }
+                    else { $this.Depart($f, $dest, $portP, 'inbound', $portP) }
                     break
                 }
                 # inbound arrive au port
                 $files = [long]$b.trip_files
                 $this.SetBoat($id, $f)
                 $f = @{}
-                $this.TripToHold($id)
-                if ($null -ne $site -and -not $isCargo) {
-                    if ($this.EndCheck($b, $site, $files)) { $f.state = 'idle' }
-                    else { $this.Depart($f, $dest, $a, 'outbound', $portP) }
+                $this.TripToSite($id)
+                if ($null -ne $site) {
+                    if (-not $isCargo -and $files -gt 0) {
+                        [SailorDb]::GetInstance().Query('UPDATE fleet_site SET trips_done = trips_done + 1 WHERE id = @s', @{ s = [long]$site.id }) | Out-Null
+                    }
+                    if ($this.SiteRemaining($b, $site) -gt 0) { $this.Depart($f, $dest, $a, 'outbound', $portP) }
+                    else {
+                        $f.state = 'idle'
+                        if (-not $isCargo) { $this.AddEvent($id, 'info', "$($b.name) : chantier $leaf vide, retour au port") }
+                    }
                 }
                 else { $f.state = 'idle' }
             }
             'working' {
-                $m = [FleetGuard]::CheckSite($site, $type)
+                $m = [FleetGuard]::CheckSite($site)
                 if ($m -ne '') { throw $m }
+                if ($isCargo) {
+                    $m = [FleetGuard]::CheckTarget($site, $bb, $id)
+                    if ($m -ne '') { throw $m }
+                }
                 $r = $worker.Work($b, $site)
-                $f.trip_value = [long]$b.trip_value + [long]$r.Value
+                $this.remCache.Remove([string]$site.id)
+                $f.trip_value = [long]$b.trip_value + [Fleet]::WithBonus([long]$r.Value, [int]$b.value_bonus)
                 $f.trip_files = [long]$b.trip_files + [long]$r.Files
                 if ($isCargo) {
                     $items = @($r.Payload | Where-Object { $_ })
-                    $f.cargo_payload = (ConvertTo-Json -Compress -InputObject $items)
-                    $this.Depart($f, [string]$b.location, $bb, 'outbound', $portP)
+                    if ($items.Count -gt 0) {
+                        $f.cargo_payload = (ConvertTo-Json -Compress -InputObject $items)
+                        $this.Depart($f, [string]$b.location, $bb, 'outbound', $portP)
+                    }
+                    else {
+                        $f.cargo_payload = $null
+                        $this.Depart($f, [string]$b.location, $portP, 'inbound', $portP)
+                        if ($this.SiteRemaining($b, $site) -le 0) { $this.AddEvent($id, 'info', "$($b.name) : chantier $leaf vide, retour au port") }
+                    }
                 }
                 else {
                     $this.Depart($f, [string]$b.location, $portP, 'inbound', $portP)
                 }
             }
             'unloading' {
-                $m = [FleetGuard]::CheckSite($site, $type)
+                $m = [FleetGuard]::CheckSite($site)
+                if ($m -ne '') { throw $m }
+                $m = [FleetGuard]::CheckTarget($site, $bb, $id)
                 if ($m -ne '') { throw $m }
                 $r = $worker.Unload($b, $site)
+                $this.remCache.Remove([string]$site.id)
                 $f.cargo_payload = $null
-                $f.trip_value = [long]$b.trip_value + [long]$r.Value
+                $f.trip_value = [long]$b.trip_value + [Fleet]::WithBonus([long]$r.Value, [int]$b.value_bonus)
                 $f.trip_files = [long]$b.trip_files + [long]$r.Files
                 $this.SetBoat($id, $f)
                 $f = @{}
-                if ([long]$r.Collisions -gt 0) {
-                    $this.AddEvent($id, 'warn', "$($b.name) : $($r.Collisions) collision(s) au déchargement")
+                if ([long]$r.Renamed -gt 0) {
+                    $this.AddEvent($id, 'info', "$($b.name) : $($r.Renamed) fichier(s) renomme(s) au dechargement")
                 }
-                $this.TripToHold($id)
-                if ($this.EndCheck($b, $site, [long]$r.Files)) {
-                    $this.Depart($f, [string]$b.location, $portP, 'inbound', $portP)
+                $this.TripToSite($id)
+                [SailorDb]::GetInstance().Query('UPDATE fleet_site SET trips_done = trips_done + 1 WHERE id = @s', @{ s = [long]$site.id }) | Out-Null
+                if ($this.SiteRemaining($b, $site) -gt 0) {
+                    $this.Depart($f, [string]$b.location, $a, 'outbound', $portP)
                 }
                 else {
-                    $this.Depart($f, [string]$b.location, $a, 'outbound', $portP)
+                    $this.Depart($f, [string]$b.location, $portP, 'inbound', $portP)
+                    $this.AddEvent($id, 'info', "$($b.name) : chantier $leaf vide, retour au port")
                 }
             }
         }
@@ -595,8 +792,9 @@ class Fleet {
             }
         }
         $db.SetMeta($key, [SailorDb]::Now())
+        $this.remCache = @{}
         try {
-            $rows = @($db.Query("SELECT * FROM fleet_boat WHERE state <> 'idle' OR id IN (SELECT boat_id FROM fleet_site WHERE status = 'active') ORDER BY id"))
+            $rows = @($db.Query("SELECT * FROM fleet_boat WHERE state <> 'idle' OR site_id IN (SELECT id FROM fleet_site WHERE status = 'active') ORDER BY id"))
             foreach ($r in $rows) {
                 $b = [Fleet]::ToHash($r)
                 if ([string]$b.state -eq 'error') { continue }
@@ -624,26 +822,18 @@ class Fleet {
         }
     }
 
+    # Retire le bateau de son chantier (le chantier continue) et le rappelle au port
     [void] Recall([int] $id) {
         $boat = $this.GetBoat($id)
         if ($null -eq $boat) { throw "Bateau introuvable : $id" }
-        $site = $this.GetActiveSite($id)
-        $db = [SailorDb]::GetInstance()
-        if ($null -ne $site) {
-            $db.Query("UPDATE fleet_site SET status = 'cancelled', ended_at = @e WHERE id = @s", @{ e = [SailorDb]::Now(); s = [long]$site.id }) | Out-Null
-        }
-        $f = @{ cargo_payload = $null }
+        # le voyage en cours est credite au chantier avant le retrait
+        $this.TripToSite([long]$id)
+        $f = @{ cargo_payload = $null; site_id = $null; site_target = $null }
         $portP = [string]$boat.home_port
         $loc = [string]$boat.location
         if ($loc.Equals($portP, [StringComparison]::OrdinalIgnoreCase) -and [string]::IsNullOrEmpty([string]$boat.destination)) {
             $f.state = 'idle'
             $f.distance_left = 0
-            if ([long]$boat.trip_value -ne 0 -or [long]$boat.trip_files -ne 0) {
-                $this.SetBoat([long]$id, $f)
-                $this.TripToHold([long]$id)
-                $this.AddEvent($id, 'info', "$($boat.name) : rappelé")
-                return
-            }
         }
         else {
             $this.Depart($f, $loc, $portP, 'inbound', $portP)
@@ -656,10 +846,10 @@ class Fleet {
         $boat = $this.GetBoat($id)
         if ($null -eq $boat) { throw "Bateau introuvable : $id" }
         if ([string]$boat.state -ne 'error') { throw "Le bateau n'est pas en erreur ($($boat.name))" }
-        $site = $this.GetActiveSite($id)
+        $site = $this.GetBoatSite($id)
         $f = @{ last_error = $null; cargo_payload = $null }
         $loc = [string]$boat.location
-        if ($null -ne $site) {
+        if ($null -ne $site -and [string]$site.status -eq 'active') {
             $this.Depart($f, $loc, [DockMap]::normalize([string]$site.path), 'outbound', [string]$boat.home_port)
         }
         else {
